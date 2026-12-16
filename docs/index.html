@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Audy Dental — COGS & Inventory Branch Dashboard (Parquet + DuckDB-Wasm)</title>
+  <link rel="stylesheet" href="./styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+</head>
+<body>
+  <header class="app-header">
+    <div class="brand">
+      <div class="brand-badge">AD</div>
+      <div>
+        <h1>Audy Dental — Dashboard COGS &amp; Inventory Cabang</h1>
+        <p>Powered by Parquet Lakehouse &amp; DuckDB-Wasm (0 Cost · 100% Client-Side)</p>
+      </div>
+    </div>
+    <div class="header-actions">
+      <span id="dataStatusPill" class="pill">Belum ada data</span>
+      <button id="themeToggle" class="btn" type="button">Mode Terang</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <section id="dropzone" class="dropzone">
+      <div class="dropzone-info">
+        <strong>Muat File Parquet / ZIP Artifact dari GitHub Actions</strong>
+        <span>
+          Tarik &amp; lepas <code>audy-cogs-inventory-parquet.zip</code> atau file <code>.parquet</code> ke sini.
+          Semua query SQL diproses lokal di browser Anda — data perusahaan tidak pernah diunggah ke server pihak ketiga.
+        </span>
+      </div>
+      <div class="dropzone-actions">
+        <input id="fileInput" type="file" multiple accept=".parquet,.zip" hidden />
+        <button id="btnPickFiles" class="btn btn-primary" type="button">Pilih File .parquet / .zip</button>
+        <button id="btnLoadDemo" class="btn" type="button">Muat Data Demo</button>
+      </div>
+    </section>
+
+    <section class="filters-bar">
+      <div class="field">
+        <label for="filterDateFrom">Tanggal Mulai</label>
+        <input id="filterDateFrom" type="date" />
+      </div>
+      <div class="field">
+        <label for="filterDateTo">Tanggal Akhir</label>
+        <input id="filterDateTo" type="date" />
+      </div>
+      <div class="field">
+        <label for="filterBranch">Cabang</label>
+        <select id="filterBranch">
+          <option value="ALL">Semua Cabang</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="filterCategory">Kategori Produk</label>
+        <select id="filterCategory">
+          <option value="ALL">Semua Kategori</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="filterDirection">Arah Adjustment</label>
+        <select id="filterDirection">
+          <option value="ALL">Semua (Net COGS)</option>
+          <option value="COGS_OUT">COGS Out (Pemakaian / Write-Off)</option>
+          <option value="STOCK_IN">Stock In (Surplus / Revert)</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="filterSearch">Cari Produk / SKU / Ref</label>
+        <input id="filterSearch" type="text" placeholder="Ketik kode, nama, atau SO..." />
+      </div>
+      <label class="checkbox-field">
+        <input id="filterExclOpening" type="checkbox" checked />
+        <span>Exclude Opening / [reverted]</span>
+      </label>
+      <div>
+        <button id="btnApplyFilters" class="btn btn-primary" type="button">Terapkan Filter</button>
+      </div>
+    </section>
+
+    <nav class="tabs" role="tablist">
+      <button class="tab-btn active" data-tab="overview" type="button">Overview Eksekutif</button>
+      <button class="tab-btn" data-tab="cogs" type="button">Analisa COGS (Inv. Adjustment)</button>
+      <button class="tab-btn" data-tab="inventory" type="button">Inventory On-Hand Cabang</button>
+      <button class="tab-btn" data-tab="sql" type="button">DuckDB SQL Explorer</button>
+    </nav>
+
+    <!-- TAB 1: OVERVIEW -->
+    <section id="tab-overview" class="tab-panel active">
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <div class="kpi-label">Net COGS (Inventory Adjustment)</div>
+          <div id="kpiNetCogs" class="kpi-value">Rp 0</div>
+          <div id="kpiNetCogsSub" class="kpi-sub">Gross Out dikurangi Stock In</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Gross COGS Out (Write-Off / Usage)</div>
+          <div id="kpiGrossOut" class="kpi-value">Rp 0</div>
+          <div id="kpiGrossOutSub" class="kpi-sub">Stok keluar ke Inventory Adjustment</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Stock In (Surplus / Revert)</div>
+          <div id="kpiStockIn" class="kpi-value">Rp 0</div>
+          <div id="kpiStockInSub" class="kpi-sub">Pengurang COGS dari selisih lebih</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Nilai Inventory On-Hand</div>
+          <div id="kpiOnHandVal" class="kpi-value">Rp 0</div>
+          <div id="kpiOnHandSub" class="kpi-sub">Snapshot stok internal aktif</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Total Qty On-Hand</div>
+          <div id="kpiOnHandQty" class="kpi-value">0</div>
+          <div id="kpiOnHandQtySub" class="kpi-sub">Unit di seluruh lokasi terpilih</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Volume Data Terquery</div>
+          <div id="kpiRowCount" class="kpi-value">0</div>
+          <div id="kpiRowCountSub" class="kpi-sub">Format Parquet (anti limit Excel)</div>
+        </div>
+      </div>
+
+      <div class="charts-grid">
+        <div class="card col-12">
+          <div class="card-header">
+            <div>
+              <h3 class="card-title">Tren Bulanan COGS Inventory Adjustment</h3>
+              <span class="card-subtitle">Gross COGS Out vs Stock In vs Net COGS (IDR)</span>
+            </div>
+          </div>
+          <div id="chartMonthly" class="chart-box"></div>
+        </div>
+
+        <div class="card col-6">
+          <div class="card-header">
+            <div>
+              <h3 class="card-title">Ranking Net COGS per Cabang</h3>
+              <span class="card-subtitle">Total Net COGS pada periode &amp; filter terpilih</span>
+            </div>
+          </div>
+          <div id="chartBranchCogs" class="chart-box tall"></div>
+        </div>
+
+        <div class="card col-6">
+          <div class="card-header">
+            <div>
+              <h3 class="card-title">Nilai Inventory On-Hand per Cabang</h3>
+              <span class="card-subtitle">Valuasi stok internal saat ini (stock.quant)</span>
+            </div>
+          </div>
+          <div id="chartBranchInv" class="chart-box tall"></div>
+        </div>
+
+        <div class="card col-12">
+          <div class="card-header">
+            <div>
+              <h3 class="card-title">Komposisi Net COGS per Kategori Produk</h3>
+              <span class="card-subtitle">Distribusi pemakaian/penyesuaian antar kelompok item</span>
+            </div>
+          </div>
+          <div id="chartCategory" class="chart-box"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: COGS DETAIL -->
+    <section id="tab-cogs" class="tab-panel">
+      <div class="charts-grid">
+        <div class="card col-12">
+          <div class="card-header">
+            <div>
+              <h3 class="card-title">Top 20 Produk dengan Net COGS Terbesar</h3>
+              <span class="card-subtitle">Berdasarkan Inventory Adjustment terpilih</span>
+            </div>
+          </div>
+          <div id="chartTopProducts" class="chart-box tall"></div>
+        </div>
+
+        <div class="card col-12">
+          <div class="card-header">
+            <div>
+              <h3 class="card-title">Detail Transaksi Inventory Adjustment</h3>
+              <span id="cogsTableSummary" class="card-subtitle">Menampilkan 100 baris per halaman</span>
+            </div>
+            <button id="btnExportCogsCsv" class="btn" type="button">Export Filtered CSV</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Tanggal (WIB)</th>
+                  <th>Cabang</th>
+                  <th>Lokasi</th>
+                  <th>Arah</th>
+                  <th>SKU</th>
+                  <th>Produk</th>
+                  <th>Kategori</th>
+                  <th class="num">Qty</th>
+                  <th>UoM</th>
+                  <th class="num">Unit Cost</th>
+                  <th class="num">COGS (IDR)</th>
+                  <th>Referensi</th>
+                </tr>
+              </thead>
+              <tbody id="cogsTableBody"></tbody>
+            </table>
+          </div>
+          <div class="pager">
+            <span id="cogsPageInfo">Halaman 1</span>
+            <div>
+              <button id="cogsPrevPage" class="btn" type="button">Sebelumnya</button>
+              <button id="cogsNextPage" class="btn" type="button">Berikutnya</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: INVENTORY ON HAND -->
+    <section id="tab-inventory" class="tab-panel">
+      <div class="charts-grid">
+        <div class="card col-12">
+          <div class="card-header">
+            <div>
+              <h3 class="card-title">Ringkasan Stok &amp; Rasio COGS per Cabang</h3>
+              <span class="card-subtitle">Perbandingan nilai stok terkini dengan Net COGS pada periode terpilih</span>
+            </div>
+            <button id="btnExportInvCsv" class="btn" type="button">Export Inventory CSV</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Cabang</th>
+                  <th class="num">SKU Aktif</th>
+                  <th class="num">Qty On-Hand</th>
+                  <th class="num">Available Qty</th>
+                  <th class="num">Inventory Value (IDR)</th>
+                  <th class="num">Net COGS Periode (IDR)</th>
+                  <th class="num">COGS / Inventory (%)</th>
+                </tr>
+              </thead>
+              <tbody id="invSummaryBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card col-12">
+          <div class="card-header">
+            <div>
+              <h3 class="card-title">Detail Lokasi Stok Cabang (stock.quant)</h3>
+              <span id="invDetailSummary" class="card-subtitle">100 baris per halaman</span>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Cabang</th>
+                  <th>Lokasi Ruangan</th>
+                  <th>SKU</th>
+                  <th>Produk</th>
+                  <th>Kategori</th>
+                  <th>Lot</th>
+                  <th class="num">Qty</th>
+                  <th class="num">Available</th>
+                  <th class="num">Unit Value</th>
+                  <th class="num">Total Value (IDR)</th>
+                </tr>
+              </thead>
+              <tbody id="invDetailBody"></tbody>
+            </table>
+          </div>
+          <div class="pager">
+            <span id="invPageInfo">Halaman 1</span>
+            <div>
+              <button id="invPrevPage" class="btn" type="button">Sebelumnya</button>
+              <button id="invNextPage" class="btn" type="button">Berikutnya</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: SQL EXPLORER -->
+    <section id="tab-sql" class="tab-panel">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h3 class="card-title">DuckDB SQL Explorer (Direct Parquet Query)</h3>
+            <span class="card-subtitle">Tabel tersedia: <code>fact_cogs_inv_adj</code>, <code>fact_inventory_onhand</code></span>
+          </div>
+          <div class="header-actions">
+            <button id="btnRunSql" class="btn btn-primary" type="button">Jalankan SQL</button>
+            <button id="btnExportSqlCsv" class="btn" type="button">Export Hasil CSV</button>
+          </div>
+        </div>
+        <div class="preset-row">
+          <button class="btn sql-preset" data-sql="SELECT year_month, branch_short, COUNT(*) AS tx, ROUND(SUM(cogs_value), 0) AS net_cogs_idr FROM fact_cogs_inv_adj WHERE NOT is_opening_or_revert GROUP BY 1, 2 ORDER BY 1 DESC, 4 DESC LIMIT 50;">COGS Cabang Bulanan</button>
+          <button class="btn sql-preset" data-sql="SELECT branch_short, branch_location, COUNT(*) AS tx, ROUND(SUM(cogs_value), 0) AS net_cogs_idr FROM fact_cogs_inv_adj WHERE NOT is_opening_or_revert GROUP BY 1, 2 ORDER BY 4 DESC LIMIT 50;">COGS per Ruangan Cabang</button>
+          <button class="btn sql-preset" data-sql="SELECT branch_short, location_name, COUNT(DISTINCT product_id) AS skus, ROUND(SUM(quantity), 2) AS qty, ROUND(SUM(inventory_value), 0) AS value_idr FROM fact_inventory_onhand GROUP BY 1, 2 ORDER BY 5 DESC LIMIT 50;">Stok per Ruangan</button>
+        </div>
+        <textarea id="sqlInput" class="sql-editor">SELECT branch_short, COUNT(*) AS tx_count, ROUND(SUM(cogs_value), 0) AS net_cogs_idr FROM fact_cogs_inv_adj WHERE NOT is_opening_or_revert GROUP BY 1 ORDER BY 3 DESC;</textarea>
+        <p id="sqlStatus" class="status-toast"></p>
+        <div class="table-wrap">
+          <table>
+            <thead id="sqlResultHead"></thead>
+            <tbody id="sqlResultBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
