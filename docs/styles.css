@@ -156,78 +156,34 @@ body {
   padding: 18px 24px 56px;
 }
 
-.dropzone {
-  border: 1.5px dashed var(--border);
+.data-toolbar {
   background: var(--bg-card);
+  border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 14px 18px;
+  padding: 12px 18px;
   margin-bottom: 14px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  transition: border-color 0.2s, background 0.2s;
 }
 
-.dropzone.dragover {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-
-.dropzone-info strong {
+.data-toolbar-info strong {
   display: block;
   font-size: 14px;
 }
 
-.dropzone-info span {
+.data-toolbar-info span {
   font-size: 12px;
   color: var(--text-muted);
 }
 
-.dropzone-actions {
+.data-toolbar-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   align-items: center;
-}
-
-.autosync-bar {
-  background: var(--bg-card);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 10px 16px;
-  margin-bottom: 14px;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.autosync-left {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  font-size: 12.5px;
-}
-
-.autosync-right {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.autosync-right input {
-  padding: 7px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--bg-elev);
-  color: var(--text);
-  font-size: 12.5px;
-  width: 240px;
 }
 
 .filters-bar {
@@ -252,7 +208,6 @@ body {
   margin-bottom: 5px;
 }
 
-.field input,
 .field select {
   width: 100%;
   padding: 8px 10px;
@@ -263,7 +218,7 @@ body {
   font-size: 13px;
 }
 
-/* Custom Multi-Select Dropdown */
+/* Custom Select-Only Multi-Select Dropdown */
 .ms-wrap {
   position: relative;
 }
@@ -299,7 +254,7 @@ body {
   position: absolute;
   top: calc(100% + 4px);
   left: 0;
-  min-width: 260px;
+  min-width: 250px;
   width: 100%;
   z-index: 60;
   background: var(--bg-elev);
@@ -313,17 +268,6 @@ body {
   display: block;
 }
 
-.ms-search {
-  width: 100%;
-  padding: 6px 8px;
-  margin-bottom: 6px;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-  background: var(--bg-card);
-  color: var(--text);
-  font-size: 12.5px;
-}
-
 .ms-actions {
   display: flex;
   justify-content: space-between;
@@ -332,7 +276,7 @@ body {
 }
 
 .ms-list {
-  max-height: 230px;
+  max-height: 240px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -343,7 +287,7 @@ body {
   display: flex;
   align-items: center;
   gap: 7px;
-  padding: 4px 6px;
+  padding: 5px 6px;
   border-radius: 6px;
   cursor: pointer;
   font-size: 12.5px;
@@ -628,4 +572,48 @@ tr:hover td {
 .status-toast {
   font-size: 12px;
   color: var(--text-muted);
+}
+
+/* Confirmation Modal */
+.modal-backdrop {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(2px);
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.modal-backdrop.open {
+  display: flex;
+}
+
+.modal-card {
+  width: 100%;
+  max-width: 430px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 20px;
+  box-shadow: var(--shadow);
+}
+
+.modal-card h3 {
+  margin: 0 0 8px;
+  font-size: 16px;
+}
+
+.modal-card p {
+  margin: 0 0 18px;
+  font-size: 13.5px;
+  color: var(--text-muted);
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }

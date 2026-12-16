@@ -6,7 +6,6 @@
   <title>Audy Dental — COGS, Revenue & Inventory Branch Dashboard</title>
   <link rel="stylesheet" href="./styles.css" />
   <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
 </head>
 <body>
   <header class="app-header">
@@ -18,43 +17,26 @@
       </div>
     </div>
     <div class="header-actions">
-      <span id="dataStatusPill" class="pill">Belum ada data</span>
+      <span id="dataStatusPill" class="pill">Memuat data...</span>
       <span id="lastSyncPill" class="pill" style="display:none;"></span>
-      <button id="btnCheckUpdates" class="btn btn-sm" type="button">Cek Update Terbaru</button>
       <button id="themeToggle" class="btn btn-sm" type="button">Mode Terang</button>
     </div>
   </header>
 
   <main class="container">
-    <!-- Auto-Sync Private Repo Bar -->
-    <section class="autosync-bar">
-      <div class="autosync-left">
-        <strong>Auto-Sync Otomatis dari Repo Private (<code>AwaludinTaufiq/Audy</code>):</strong>
-        <span id="autoSyncStatus" class="status-toast">Simpan GitHub PAT (read-only <code>contents:read</code>) di browser agar dashboard otomatis menarik data terbaru setiap kali ETL selesai.</span>
+    <!-- Data Status & Update Data Bar (No Token, No Manual Dropzone) -->
+    <section class="data-toolbar">
+      <div class="data-toolbar-info">
+        <strong>Sinkronisasi Data Otomatis</strong>
+        <span id="autoSyncStatus">Dashboard otomatis memperbarui data terbaru dari tarikan Parquet tanpa perlu token.</span>
       </div>
-      <div class="autosync-right">
-        <input id="ghPatInput" type="password" placeholder="GitHub Token (disimpan lokal di browser)" />
-        <button id="btnSavePatSync" class="btn btn-primary btn-sm" type="button">Simpan &amp; Sync</button>
-        <button id="btnClearPat" class="btn btn-sm" type="button">Hapus Token</button>
-      </div>
-    </section>
-
-    <!-- Local File Dropzone -->
-    <section id="dropzone" class="dropzone">
-      <div class="dropzone-info">
-        <strong>Atau Muat Manual File Parquet / ZIP Artifact</strong>
-        <span>
-          Tarik &amp; lepas <code>audy-cogs-inventory-parquet.zip</code> atau file <code>.parquet</code>. Semua SQL diproses 100% di browser Anda.
-        </span>
-      </div>
-      <div class="dropzone-actions">
-        <input id="fileInput" type="file" multiple accept=".parquet,.zip" hidden />
-        <button id="btnPickFiles" class="btn btn-primary" type="button">Pilih File .parquet / .zip</button>
+      <div class="data-toolbar-actions">
+        <button id="btnUpdateData" class="btn btn-primary" type="button">Update Data</button>
         <button id="btnLoadDemo" class="btn" type="button">Muat Data Demo</button>
       </div>
     </section>
 
-    <!-- Multi-Select Filters Bar -->
+    <!-- Select-Only Multi-Select Filters Bar (Zero Typing Required) -->
     <section class="filters-bar">
       <div class="field">
         <label for="filterSource">Sumber COGS</label>
@@ -69,23 +51,14 @@
           <option value="month">Per Bulan (Multi-Pilih)</option>
           <option value="quarter">Per Kuartal (Multi-Pilih)</option>
           <option value="year">Per Tahun (Multi-Pilih)</option>
-          <option value="custom">Rentang Tanggal Custom</option>
         </select>
       </div>
       <div class="field" id="periodValueWrap">
         <label id="periodValueLabel">Pilih Bulan</label>
         <div id="msPeriod" class="ms-wrap"></div>
       </div>
-      <div class="field" id="dateFromWrap" style="display:none;">
-        <label for="filterDateFrom">Tanggal Mulai</label>
-        <input id="filterDateFrom" type="date" />
-      </div>
-      <div class="field" id="dateToWrap" style="display:none;">
-        <label for="filterDateTo">Tanggal Akhir</label>
-        <input id="filterDateTo" type="date" />
-      </div>
       <div class="field">
-        <label>Cabang (Multi-Pilih · Auto-set PT)</label>
+        <label>Cabang (Pilih · Auto-set PT)</label>
         <div id="msBranch" class="ms-wrap"></div>
       </div>
       <div class="field">
@@ -114,16 +87,12 @@
           <option value="STOCK_IN">Stock In (Surplus / Revert)</option>
         </select>
       </div>
-      <div class="field">
-        <label for="filterSearch">Cari Produk / SKU / DU / Ref</label>
-        <input id="filterSearch" type="text" placeholder="Ketik SKU, nama, DU1..." />
-      </div>
       <label class="checkbox-field">
         <input id="filterExclOpening" type="checkbox" checked />
         <span>Exclude Opening / [reverted]</span>
       </label>
       <div>
-        <button id="btnApplyFilters" class="btn btn-primary" type="button">Terapkan Filter</button>
+        <button id="btnResetFilters" class="btn" type="button">Reset Filter</button>
       </div>
     </section>
 
@@ -537,7 +506,7 @@
         <div class="card-header">
           <div>
             <h3 class="card-title">Parameter &amp; Skenario Forecast (WMA + Tren Regresi Linear)</h3>
-            <span class="card-subtitle">Memproyeksikan COGS, Revenue, Rasio % COGS/Revenue, BHP/BTHP/Mainan, dan Ketahanan Stok berdasarkan historis filter terpilih</span>
+            <span class="card-subtitle">Memproyeksikan COGS, Revenue, Rasio % COGS/Revenue, BHP/BTHP/Mainan, dan Ketahanan Stok berdasarkan filter aktif</span>
           </div>
           <button id="btnExportForecastCsv" class="btn btn-sm" type="button">Export Forecast CSV</button>
         </div>
@@ -552,14 +521,25 @@
           </div>
           <div class="field">
             <label for="fcRevGrowth">Penyesuaian Pertumbuhan Revenue (% / bln)</label>
-            <input id="fcRevGrowth" type="number" step="0.5" value="0" />
+            <select id="fcRevGrowth">
+              <option value="-10">-10% / bln</option>
+              <option value="-5">-5% / bln</option>
+              <option value="0" selected>0% (Tren Historis)</option>
+              <option value="2">+2% / bln</option>
+              <option value="5">+5% / bln</option>
+              <option value="10">+10% / bln</option>
+              <option value="15">+15% / bln</option>
+            </select>
           </div>
           <div class="field">
             <label for="fcCogsEff">Penyesuaian Efisiensi COGS (%)</label>
-            <input id="fcCogsEff" type="number" step="0.5" value="0" />
-          </div>
-          <div>
-            <button id="btnRunForecast" class="btn btn-primary" type="button">Hitung Ulang Forecast</button>
+            <select id="fcCogsEff">
+              <option value="-5">-5% (Lebih Boros)</option>
+              <option value="0" selected>0% (Baseline)</option>
+              <option value="2">+2% Efisiensi</option>
+              <option value="5">+5% Efisiensi</option>
+              <option value="10">+10% Efisiensi</option>
+            </select>
           </div>
         </div>
       </div>
@@ -649,6 +629,18 @@
       </div>
     </section>
   </main>
+
+  <!-- Confirmation Modal for "Update Data" -->
+  <div id="updateModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="updateModalTitle">
+    <div class="modal-card">
+      <h3 id="updateModalTitle">Konfirmasi Update Data</h3>
+      <p>Apakah Anda ingin mengupdate data dashboard dari tarikan Parquet terbaru sekarang?</p>
+      <div class="modal-actions">
+        <button id="btnCancelUpdate" class="btn" type="button">Batal</button>
+        <button id="btnConfirmUpdate" class="btn btn-primary" type="button">Ya, Update Data</button>
+      </div>
+    </div>
+  </div>
 
   <script type="module" src="./app.js"></script>
 </body>

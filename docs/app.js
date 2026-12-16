@@ -1,11 +1,7 @@
 import * as duckdb from "https://cdn.jsdelivr.net/npm/@duckdb/duckdb-wasm@1.29.0/+esm";
 
-const GH_OWNER = "AwaludinTaufiq";
-const GH_REPO = "Audy";
-const GH_DATA_PATH = "data/parquet";
-const IDB_NAME = "audy_parquet_lakehouse_v1";
+const IDB_NAME = "audy_parquet_lakehouse_v2";
 const IDB_STORE = "files";
-const LS_PAT_KEY = "audy_gh_pat";
 
 const state = {
   db: null,
@@ -63,7 +59,7 @@ function setSyncNote(text) {
   document.getElementById("autoSyncStatus").textContent = text;
 }
 
-// --- Multi-Select Component ---
+// --- Select-Only Multi-Select Component (Zero Typing) ---
 class MultiSelect {
   constructor(containerId, placeholderAll, onChange) {
     this.container = document.getElementById(containerId);
@@ -81,7 +77,6 @@ class MultiSelect {
         <span>▾</span>
       </button>
       <div class="ms-dropdown">
-        <input type="text" class="ms-search" placeholder="Cari..." />
         <div class="ms-actions">
           <button type="button" class="btn btn-sm ms-all">Pilih Semua</button>
           <button type="button" class="btn btn-sm ms-clear">Reset (Semua)</button>
@@ -92,27 +87,19 @@ class MultiSelect {
     this.trigger = this.container.querySelector(".ms-trigger");
     this.labelEl = this.container.querySelector(".ms-label");
     this.dropdown = this.container.querySelector(".ms-dropdown");
-    this.searchEl = this.container.querySelector(".ms-search");
     this.listEl = this.container.querySelector(".ms-list");
 
     this.trigger.addEventListener("click", (e) => {
       e.stopPropagation();
       const wasOpen = this.container.classList.contains("open");
       document.querySelectorAll(".ms-wrap.open").forEach((el) => el.classList.remove("open"));
-      if (!wasOpen) {
-        this.container.classList.add("open");
-        this.searchEl.focus();
-      }
+      if (!wasOpen) this.container.classList.add("open");
     });
 
     this.dropdown.addEventListener("click", (e) => e.stopPropagation());
-    this.searchEl.addEventListener("input", () => this._renderItems());
 
     this.container.querySelector(".ms-all").addEventListener("click", () => {
-      const q = this.searchEl.value.trim().toLowerCase();
-      this.options
-        .filter((o) => !q || o.toLowerCase().includes(q))
-        .forEach((o) => this.selected.add(o));
+      this.options.forEach((o) => this.selected.add(o));
       this._renderItems();
       this._updateLabel();
       this.onChange(this.getSelected());
@@ -151,9 +138,7 @@ class MultiSelect {
   }
 
   _renderItems() {
-    const q = this.searchEl.value.trim().toLowerCase();
-    const filtered = this.options.filter((o) => !q || o.toLowerCase().includes(q));
-    this.listEl.innerHTML = filtered
+    this.listEl.innerHTML = this.options
       .map((o) => {
         const chk = this.selected.has(o) ? "checked" : "";
         return `<label class="ms-item"><input type="checkbox" value="${escHtml(o)}" ${chk} /><span>${escHtml(o)}</span></label>`;
@@ -186,7 +171,7 @@ document.addEventListener("click", () => {
   document.querySelectorAll(".ms-wrap.open").forEach((el) => el.classList.remove("open"));
 });
 
-// --- IndexedDB Helpers for Instant Auto-Update Cache ---
+// --- IndexedDB Helpers ---
 function openIdb() {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(IDB_NAME, 1);
@@ -263,14 +248,11 @@ function getFilters() {
     source: document.getElementById("filterSource").value,
     periodMode: document.getElementById("filterPeriodMode").value,
     periodValues: state.ms.period.getSelected(),
-    dateFrom: document.getElementById("filterDateFrom").value,
-    dateTo: document.getElementById("filterDateTo").value,
     branches: state.ms.branch.getSelected(),
     pts: state.ms.pt.getSelected(),
     categories: state.ms.category.getSelected(),
     itemClass: document.getElementById("filterItemClass").value,
     direction: document.getElementById("filterDirection").value,
-    search: document.getElementById("filterSearch").value.trim(),
     exclOpening: document.getElementById("filterExclOpening").checked,
   };
 }
@@ -282,10 +264,7 @@ function sqlInList(col, arr) {
 
 function buildPeriodWhere(f) {
   const parts = [];
-  if (f.periodMode === "custom") {
-    if (f.dateFrom) parts.push(`tx_date >= DATE ${sqlQuote(f.dateFrom)}`);
-    if (f.dateTo) parts.push(`tx_date <= DATE ${sqlQuote(f.dateTo)}`);
-  } else if (f.periodValues.length > 0) {
+  if (f.periodValues.length > 0) {
     const col = f.periodMode === "month" ? "year_month" : f.periodMode === "quarter" ? "quarter" : "year";
     parts.push(sqlInList(col, f.periodValues));
   }
@@ -308,12 +287,6 @@ function buildCogsWhere(f) {
 
   if (f.direction !== "ALL") parts.push(`direction = ${sqlQuote(f.direction)}`);
   if (f.exclOpening) parts.push(`NOT COALESCE(is_opening_or_revert, FALSE)`);
-  if (f.search) {
-    const pat = sqlQuote(`%${f.search.toLowerCase()}%`);
-    parts.push(
-      `(LOWER(COALESCE(sku, '')) LIKE ${pat} OR LOWER(COALESCE(product_name, '')) LIKE ${pat} OR LOWER(COALESCE(reference, '')) LIKE ${pat} OR LOWER(COALESCE(du_name, '')) LIKE ${pat})`
-    );
-  }
   return parts.join(" AND ");
 }
 
@@ -334,12 +307,6 @@ function buildInvWhere(f, velocityOverride = null) {
   if (ptCond) parts.push(ptCond);
   const catCond = sqlInList("categ_group", f.categories);
   if (catCond) parts.push(catCond);
-  if (f.search) {
-    const pat = sqlQuote(`%${f.search.toLowerCase()}%`);
-    parts.push(
-      `(LOWER(COALESCE(sku, '')) LIKE ${pat} OR LOWER(COALESCE(product_name, '')) LIKE ${pat} OR LOWER(COALESCE(location_name, '')) LIKE ${pat})`
-    );
-  }
   const vel = velocityOverride || document.getElementById("filterInvVelocity")?.value || "ALL";
   if (vel === "EXPIRED") parts.push(`COALESCE(is_expired_loc, FALSE)`);
   else if (vel !== "ALL") parts.push(`COALESCE(velocity_tag, 'Normal') = ${sqlQuote(vel)}`);
@@ -363,21 +330,7 @@ function chartColors() {
 
 function updatePeriodOptions() {
   const mode = document.getElementById("filterPeriodMode").value;
-  const periodWrap = document.getElementById("periodValueWrap");
-  const fromWrap = document.getElementById("dateFromWrap");
-  const toWrap = document.getElementById("dateToWrap");
   const label = document.getElementById("periodValueLabel");
-
-  if (mode === "custom") {
-    periodWrap.style.display = "none";
-    fromWrap.style.display = "block";
-    toWrap.style.display = "block";
-    return;
-  }
-  periodWrap.style.display = "block";
-  fromWrap.style.display = "none";
-  toWrap.style.display = "none";
-
   const labels = {
     month: ["Pilih Bulan (Multi-Pilih)", "Semua Bulan"],
     quarter: ["Pilih Kuartal (Multi-Pilih)", "Semua Kuartal"],
@@ -422,12 +375,6 @@ async function populateFilterOptions() {
     state.periodOptions.month = months.rows.map((r) => r.year_month);
     state.periodOptions.quarter = quarters.rows.map((r) => r.quarter);
     state.periodOptions.year = years.rows.map((r) => r.year);
-
-    const dates = await queryRows(`SELECT MIN(tx_date)::VARCHAR AS dmin, MAX(tx_date)::VARCHAR AS dmax FROM ${tbl}`);
-    if (dates.rows[0]?.dmin) {
-      document.getElementById("filterDateFrom").value = dates.rows[0].dmin.slice(0, 10);
-      document.getElementById("filterDateTo").value = dates.rows[0].dmax.slice(0, 10);
-    }
   }
 
   if (state.hasInv) {
@@ -471,11 +418,10 @@ async function refreshAllViews() {
   const invWhere = buildInvWhere(f, "ALL");
   const palette = chartColors();
 
-  // 1. Revenue KPI
   let totalRev = 0;
   if (state.hasRevenue) {
     const { rows } = await queryRows(`
-      SELECT CAST(COALESCE(SUM(revenue_amount), 0) AS DOUBLE) AS rev, COUNT(*) AS cnt
+      SELECT CAST(COALESCE(SUM(revenue_amount), 0) AS DOUBLE) AS rev
       FROM fact_revenue_daily WHERE ${revWhere}
     `);
     totalRev = Number(rows[0]?.rev || 0);
@@ -484,7 +430,6 @@ async function refreshAllViews() {
     document.getElementById("kpiRevenue").textContent = "Rp 0,00";
   }
 
-  // 2. COGS, Qty, BHP/BTHP/Mainan KPIs
   if (tbl) {
     document.getElementById("kpiNetCogsLabel").textContent =
       tbl === "fact_cogs_accounting" ? "Total Net COGS (5102.02)" : "Total Net COGS (Inv. Adj. Fisik)";
@@ -530,22 +475,14 @@ async function refreshAllViews() {
     document.getElementById("kpiOnHandSub").textContent = `Qty: ${fmtNum(rows[0]?.qty || 0)} unit`;
   }
 
-  // 3. Trend Chart (Revenue vs COGS + % COGS/Rev)
   if (tbl) {
     const grp = f.periodMode === "quarter" ? "quarter" : f.periodMode === "year" ? "year" : "year_month";
     const revJoin = state.hasRevenue
       ? `LEFT JOIN (SELECT ${grp} AS pk, CAST(SUM(revenue_amount) AS DOUBLE) AS rev FROM fact_revenue_daily WHERE ${revWhere} GROUP BY 1) r ON c.pk = r.pk`
       : "";
     const { rows } = await queryRows(`
-      SELECT
-        c.pk,
-        c.cogs,
-        CAST(COALESCE(${state.hasRevenue ? "r.rev" : "0"}, 0) AS DOUBLE) AS rev
-      FROM (
-        SELECT ${grp} AS pk, CAST(SUM(cogs_value) AS DOUBLE) AS cogs
-        FROM ${tbl} WHERE ${cogsWhere}
-        GROUP BY 1
-      ) c
+      SELECT c.pk, c.cogs, CAST(COALESCE(${state.hasRevenue ? "r.rev" : "0"}, 0) AS DOUBLE) AS rev
+      FROM (SELECT ${grp} AS pk, CAST(SUM(cogs_value) AS DOUBLE) AS cogs FROM ${tbl} WHERE ${cogsWhere} GROUP BY 1) c
       ${revJoin}
       ORDER BY 1
     `);
@@ -556,42 +493,20 @@ async function refreshAllViews() {
       grid: { left: 82, right: 64, top: 40, bottom: 35 },
       xAxis: { type: "category", data: rows.map((r) => r.pk), axisLabel: { color: palette.text } },
       yAxis: [
-        {
-          type: "value",
-          name: "IDR",
-          axisLabel: { color: palette.text, formatter: (v) => (v / 1e6).toFixed(0) + " jt" },
-          splitLine: { lineStyle: { color: palette.grid } },
-        },
-        {
-          type: "value",
-          name: "% COGS/Rev",
-          axisLabel: { color: palette.text, formatter: (v) => v.toFixed(1) + "%" },
-          splitLine: { show: false },
-        },
+        { type: "value", name: "IDR", axisLabel: { color: palette.text, formatter: (v) => (v / 1e6).toFixed(0) + " jt" }, splitLine: { lineStyle: { color: palette.grid } } },
+        { type: "value", name: "% COGS/Rev", axisLabel: { color: palette.text, formatter: (v) => v.toFixed(1) + "%" }, splitLine: { show: false } },
       ],
       series: [
         { name: "Revenue", type: "bar", data: rows.map((r) => Number(r.rev.toFixed(2))), itemStyle: { color: "#38bdf8" } },
         { name: "Net COGS", type: "bar", data: rows.map((r) => Number(r.cogs.toFixed(2))), itemStyle: { color: "#14b8a6" } },
-        {
-          name: "% COGS / Revenue",
-          type: "line",
-          yAxisIndex: 1,
-          smooth: true,
-          data: rows.map((r) => (r.rev > 0 ? Number(((r.cogs / r.rev) * 100).toFixed(2)) : 0)),
-          itemStyle: { color: "#f59e0b" },
-          lineStyle: { width: 3 },
-        },
+        { name: "% COGS / Revenue", type: "line", yAxisIndex: 1, smooth: true, data: rows.map((r) => (r.rev > 0 ? Number(((r.cogs / r.rev) * 100).toFixed(2)) : 0)), itemStyle: { color: "#f59e0b" }, lineStyle: { width: 3 } },
       ],
     });
 
-    // Branch COGS + Ratio Charts
     const brSql = state.hasRevenue
       ? `
-        SELECT
-          c.branch_short,
-          c.cogs,
-          CAST(COALESCE(r.rev, 0) AS DOUBLE) AS rev,
-          CASE WHEN COALESCE(r.rev, 0) > 0 THEN (c.cogs / r.rev) * 100.0 ELSE 0.0 END AS ratio
+        SELECT c.branch_short, c.cogs, CAST(COALESCE(r.rev, 0) AS DOUBLE) AS rev,
+               CASE WHEN COALESCE(r.rev, 0) > 0 THEN (c.cogs / r.rev) * 100.0 ELSE 0.0 END AS ratio
         FROM (SELECT branch_short, CAST(SUM(cogs_value) AS DOUBLE) AS cogs FROM ${tbl} WHERE ${cogsWhere} GROUP BY 1) c
         LEFT JOIN (SELECT branch_short, CAST(SUM(revenue_amount) AS DOUBLE) AS rev FROM fact_revenue_daily WHERE ${revWhere} GROUP BY 1) r
           ON c.branch_short = r.branch_short
@@ -603,11 +518,7 @@ async function refreshAllViews() {
     getChart("chartBranchCogs").setOption({
       tooltip: { trigger: "axis" },
       grid: { left: 175, right: 32, top: 14, bottom: 28 },
-      xAxis: {
-        type: "value",
-        axisLabel: { color: palette.text, formatter: (v) => (v / 1e6).toFixed(0) + " jt" },
-        splitLine: { lineStyle: { color: palette.grid } },
-      },
+      xAxis: { type: "value", axisLabel: { color: palette.text, formatter: (v) => (v / 1e6).toFixed(0) + " jt" }, splitLine: { lineStyle: { color: palette.grid } } },
       yAxis: { type: "category", data: topCogs.map((r) => r.branch_short), axisLabel: { color: palette.text, fontSize: 11 } },
       series: [{ type: "bar", data: topCogs.map((r) => Number(r.cogs.toFixed(2))), itemStyle: { color: "#14b8a6", borderRadius: [0, 4, 4, 0] } }],
     });
@@ -616,16 +527,11 @@ async function refreshAllViews() {
     getChart("chartBranchRatio").setOption({
       tooltip: { trigger: "axis", valueFormatter: (v) => `${v}%` },
       grid: { left: 175, right: 32, top: 14, bottom: 28 },
-      xAxis: {
-        type: "value",
-        axisLabel: { color: palette.text, formatter: (v) => v + "%" },
-        splitLine: { lineStyle: { color: palette.grid } },
-      },
+      xAxis: { type: "value", axisLabel: { color: palette.text, formatter: (v) => v + "%" }, splitLine: { lineStyle: { color: palette.grid } } },
       yAxis: { type: "category", data: topRatio.map((r) => r.branch_short), axisLabel: { color: palette.text, fontSize: 11 } },
       series: [{ type: "bar", data: topRatio.map((r) => Number(r.ratio.toFixed(2))), itemStyle: { color: "#f59e0b", borderRadius: [0, 4, 4, 0] } }],
     });
 
-    // Category Donut & BHP/BTHP/Mainan Mix
     const cats = await queryRows(`
       SELECT categ_group, CAST(SUM(cogs_value) AS DOUBLE) AS net_cogs
       FROM ${tbl} WHERE ${cogsWhere}
@@ -652,7 +558,6 @@ async function refreshAllViews() {
   await refreshForecastView();
 }
 
-// --- Analisa Detail COGS (3 Bagian) ---
 async function refreshCogsDetailViews() {
   const tbl = activeCogsTable();
   if (!tbl) return;
@@ -661,34 +566,21 @@ async function refreshCogsDetailViews() {
   const revWhere = buildRevenueWhere(f);
   const palette = chartColors();
 
-  // Bagian 1: Summary COGS per Cabang (with Revenue & % BHP/BTHP/Mainan)
+  // 1. Summary COGS
   const revJoin = state.hasRevenue
     ? `LEFT JOIN (SELECT branch_short, CAST(SUM(revenue_amount) AS DOUBLE) AS rev FROM fact_revenue_daily WHERE ${revWhere} GROUP BY 1) r ON c.branch_short = r.branch_short`
     : "";
   const sumRes = await queryRows(`
-    SELECT
-      c.branch_short,
-      c.pt_short,
-      CAST(COALESCE(${state.hasRevenue ? "r.rev" : "0"}, 0) AS DOUBLE) AS rev,
-      c.cogs,
-      c.qty,
-      c.bhp,
-      c.bthp,
-      c.mainan
+    SELECT c.branch_short, c.pt_short, CAST(COALESCE(${state.hasRevenue ? "r.rev" : "0"}, 0) AS DOUBLE) AS rev,
+           c.cogs, c.qty, c.bhp, c.bthp, c.mainan
     FROM (
-      SELECT
-        branch_short,
-        ANY_VALUE(pt_short) AS pt_short,
-        CAST(SUM(cogs_value) AS DOUBLE) AS cogs,
-        CAST(SUM(cogs_qty) AS DOUBLE) AS qty,
-        CAST(SUM(CASE WHEN COALESCE(is_bhp_tag, FALSE) THEN cogs_value ELSE 0 END) AS DOUBLE) AS bhp,
-        CAST(SUM(CASE WHEN COALESCE(is_bthp_tag, FALSE) THEN cogs_value ELSE 0 END) AS DOUBLE) AS bthp,
-        CAST(SUM(CASE WHEN COALESCE(is_mainan, FALSE) THEN cogs_value ELSE 0 END) AS DOUBLE) AS mainan
-      FROM ${tbl} WHERE ${cogsWhere}
-      GROUP BY branch_short
-    ) c
-    ${revJoin}
-    ORDER BY c.cogs DESC
+      SELECT branch_short, ANY_VALUE(pt_short) AS pt_short,
+             CAST(SUM(cogs_value) AS DOUBLE) AS cogs, CAST(SUM(cogs_qty) AS DOUBLE) AS qty,
+             CAST(SUM(CASE WHEN COALESCE(is_bhp_tag, FALSE) THEN cogs_value ELSE 0 END) AS DOUBLE) AS bhp,
+             CAST(SUM(CASE WHEN COALESCE(is_bthp_tag, FALSE) THEN cogs_value ELSE 0 END) AS DOUBLE) AS bthp,
+             CAST(SUM(CASE WHEN COALESCE(is_mainan, FALSE) THEN cogs_value ELSE 0 END) AS DOUBLE) AS mainan
+      FROM ${tbl} WHERE ${cogsWhere} GROUP BY branch_short
+    ) c ${revJoin} ORDER BY c.cogs DESC
   `);
 
   document.getElementById("cogsSummaryBody").innerHTML = sumRes.rows
@@ -712,13 +604,10 @@ async function refreshCogsDetailViews() {
     })
     .join("");
 
-  // Bagian 2: Rincian per DU / Ruangan
+  // 2. Rincian per DU
   const duAgg = await queryRows(`
-    SELECT
-      COALESCE(NULLIF(du_name, ''), 'Lainnya') AS du_name,
-      CAST(SUM(cogs_value) AS DOUBLE) AS cogs
-    FROM ${tbl} WHERE ${cogsWhere}
-    GROUP BY 1 ORDER BY cogs DESC LIMIT 20
+    SELECT COALESCE(NULLIF(du_name, ''), 'Lainnya') AS du_name, CAST(SUM(cogs_value) AS DOUBLE) AS cogs
+    FROM ${tbl} WHERE ${cogsWhere} GROUP BY 1 ORDER BY cogs DESC LIMIT 20
   `);
   const duRev = [...duAgg.rows].reverse();
   getChart("chartDu").setOption({
@@ -731,24 +620,16 @@ async function refreshCogsDetailViews() {
 
   const duRows = await queryRows(`
     WITH tot AS (SELECT CAST(COALESCE(SUM(cogs_value), 0) AS DOUBLE) AS grand FROM ${tbl} WHERE ${cogsWhere})
-    SELECT
-      branch_short,
-      ANY_VALUE(pt_short) AS pt_short,
-      COALESCE(NULLIF(du_name, ''), 'Lainnya') AS du_name,
-      COUNT(*) AS tx,
-      CAST(SUM(cogs_qty) AS DOUBLE) AS qty,
-      CAST(SUM(cogs_value) AS DOUBLE) AS cogs,
-      CAST(SUM(CASE WHEN COALESCE(is_bhp_tag, FALSE) THEN cogs_value ELSE 0 END) AS DOUBLE) AS bhp,
-      CAST(SUM(CASE WHEN COALESCE(is_bthp_tag, FALSE) THEN cogs_value ELSE 0 END) AS DOUBLE) AS bthp,
-      CAST(SUM(CASE WHEN COALESCE(is_mainan, FALSE) THEN cogs_value ELSE 0 END) AS DOUBLE) AS mainan,
-      MAX(tot.grand) AS grand
-    FROM ${tbl}, tot WHERE ${cogsWhere}
-    GROUP BY branch_short, 3
-    ORDER BY cogs DESC LIMIT 500
+    SELECT branch_short, ANY_VALUE(pt_short) AS pt_short, COALESCE(NULLIF(du_name, ''), 'Lainnya') AS du_name,
+           COUNT(*) AS tx, CAST(SUM(cogs_qty) AS DOUBLE) AS qty, CAST(SUM(cogs_value) AS DOUBLE) AS cogs,
+           CAST(SUM(CASE WHEN COALESCE(is_bhp_tag, FALSE) THEN cogs_value ELSE 0 END) AS DOUBLE) AS bhp,
+           CAST(SUM(CASE WHEN COALESCE(is_bthp_tag, FALSE) THEN cogs_value ELSE 0 END) AS DOUBLE) AS bthp,
+           CAST(SUM(CASE WHEN COALESCE(is_mainan, FALSE) THEN cogs_value ELSE 0 END) AS DOUBLE) AS mainan,
+           MAX(tot.grand) AS grand
+    FROM ${tbl}, tot WHERE ${cogsWhere} GROUP BY branch_short, 3 ORDER BY cogs DESC LIMIT 500
   `);
   document.getElementById("cogsDuBody").innerHTML = duRows.rows
-    .map(
-      (r) => `
+    .map((r) => `
       <tr>
         <td><strong>${escHtml(r.branch_short)}</strong></td>
         <td>${escHtml(r.pt_short)}</td>
@@ -760,15 +641,13 @@ async function refreshCogsDetailViews() {
         <td class="num">${fmtIDR(r.bhp)}</td>
         <td class="num">${fmtIDR(r.bthp)}</td>
         <td class="num">${fmtIDR(r.mainan)}</td>
-      </tr>`
-    )
+      </tr>`)
     .join("");
 
-  // Bagian 3: Rincian per Item
+  // 3. Rincian per Item
   const topP = await queryRows(`
     SELECT COALESCE(NULLIF(sku,''), 'NO-SKU') || ' — ' || LEFT(COALESCE(product_name,''), 38) AS label, CAST(SUM(cogs_value) AS DOUBLE) AS net_cogs
-    FROM ${tbl} WHERE ${cogsWhere}
-    GROUP BY 1 ORDER BY net_cogs DESC LIMIT 20
+    FROM ${tbl} WHERE ${cogsWhere} GROUP BY 1 ORDER BY net_cogs DESC LIMIT 20
   `);
   const revP = [...topP.rows].reverse();
   getChart("chartTopProducts").setOption({
@@ -781,24 +660,14 @@ async function refreshCogsDetailViews() {
 
   const itemAgg = await queryRows(`
     WITH tot AS (SELECT CAST(COALESCE(SUM(cogs_value), 0) AS DOUBLE) AS grand FROM ${tbl} WHERE ${cogsWhere})
-    SELECT
-      sku,
-      ANY_VALUE(product_name) AS product_name,
-      ANY_VALUE(COALESCE(item_class, 'Lainnya')) AS item_class,
-      ANY_VALUE(categ_group) AS categ_group,
-      ANY_VALUE(uom_name) AS uom_name,
-      COUNT(*) AS tx,
-      CAST(SUM(cogs_qty) AS DOUBLE) AS qty,
-      CAST(AVG(unit_cost) AS DOUBLE) AS avg_cost,
-      CAST(SUM(cogs_value) AS DOUBLE) AS cogs,
-      MAX(tot.grand) AS grand
-    FROM ${tbl}, tot WHERE ${cogsWhere}
-    GROUP BY sku
-    ORDER BY cogs DESC LIMIT 500
+    SELECT sku, ANY_VALUE(product_name) AS product_name, ANY_VALUE(COALESCE(item_class, 'Lainnya')) AS item_class,
+           ANY_VALUE(categ_group) AS categ_group, ANY_VALUE(uom_name) AS uom_name, COUNT(*) AS tx,
+           CAST(SUM(cogs_qty) AS DOUBLE) AS qty, CAST(AVG(unit_cost) AS DOUBLE) AS avg_cost,
+           CAST(SUM(cogs_value) AS DOUBLE) AS cogs, MAX(tot.grand) AS grand
+    FROM ${tbl}, tot WHERE ${cogsWhere} GROUP BY sku ORDER BY cogs DESC LIMIT 500
   `);
   document.getElementById("cogsItemsBody").innerHTML = itemAgg.rows
-    .map(
-      (r) => `
+    .map((r) => `
       <tr>
         <td>${escHtml(r.sku)}</td>
         <td>${escHtml(r.product_name)}</td>
@@ -810,8 +679,7 @@ async function refreshCogsDetailViews() {
         <td class="num">${fmtIDR(r.avg_cost)}</td>
         <td class="num"><strong>${fmtIDR(r.cogs)}</strong></td>
         <td class="num">${r.grand > 0 ? fmtPct((r.cogs / r.grand) * 100) : "-"}</td>
-      </tr>`
-    )
+      </tr>`)
     .join("");
 
   await refreshCogsTxPage();
@@ -823,29 +691,13 @@ async function refreshCogsTxPage() {
   const where = buildCogsWhere(getFilters());
   const offset = state.cogsPage * state.pageSize;
   const { rows } = await queryRows(`
-    SELECT
-      STRFTIME(tx_at_wib, '%Y-%m-%d') AS dt,
-      branch_short,
-      pt_short,
-      COALESCE(du_name, branch_location) AS du_loc,
-      direction,
-      COALESCE(item_class, 'Lainnya') AS item_class,
-      sku,
-      product_name,
-      categ_group,
-      cogs_qty,
-      uom_name,
-      unit_cost,
-      cogs_value,
-      reference
-    FROM ${tbl} WHERE ${where}
-    ORDER BY tx_at_wib DESC
-    LIMIT ${state.pageSize} OFFSET ${offset}
+    SELECT STRFTIME(tx_at_wib, '%Y-%m-%d') AS dt, branch_short, pt_short, COALESCE(du_name, branch_location) AS du_loc,
+           direction, COALESCE(item_class, 'Lainnya') AS item_class, sku, product_name, categ_group,
+           cogs_qty, uom_name, unit_cost, cogs_value, reference
+    FROM ${tbl} WHERE ${where} ORDER BY tx_at_wib DESC LIMIT ${state.pageSize} OFFSET ${offset}
   `);
-
   document.getElementById("cogsTableBody").innerHTML = rows
-    .map(
-      (r) => `
+    .map((r) => `
       <tr>
         <td>${escHtml(r.dt)}</td>
         <td><strong>${escHtml(r.branch_short)}</strong></td>
@@ -861,13 +713,11 @@ async function refreshCogsTxPage() {
         <td class="num">${fmtIDR(r.unit_cost)}</td>
         <td class="num"><strong>${fmtIDR(r.cogs_value)}</strong></td>
         <td>${escHtml(r.reference)}</td>
-      </tr>`
-    )
+      </tr>`)
     .join("");
   document.getElementById("cogsPageInfo").textContent = `Halaman ${state.cogsPage + 1} (${rows.length} baris)`;
 }
 
-// --- Enhanced Inventory On-Hand ---
 async function refreshInventoryViews() {
   if (!state.hasInv) return;
   const tbl = activeCogsTable();
@@ -876,14 +726,11 @@ async function refreshInventoryViews() {
   const invDetailWhere = buildInvWhere(f);
   const palette = chartColors();
 
-  // KPIs
   const kpi = await queryRows(`
-    SELECT
-      CAST(COALESCE(SUM(inventory_value), 0) AS DOUBLE) AS total_val,
-      COUNT(DISTINCT product_id) AS skus,
-      CAST(COALESCE(SUM(CASE WHEN COALESCE(velocity_tag,'Normal') = 'Deadstock' THEN inventory_value ELSE 0 END), 0) AS DOUBLE) AS dead_val,
-      CAST(COALESCE(SUM(CASE WHEN COALESCE(velocity_tag,'Normal') = 'Slow' THEN inventory_value ELSE 0 END), 0) AS DOUBLE) AS slow_val,
-      CAST(COALESCE(SUM(CASE WHEN COALESCE(is_expired_loc, FALSE) THEN inventory_value ELSE 0 END), 0) AS DOUBLE) AS exp_val
+    SELECT CAST(COALESCE(SUM(inventory_value), 0) AS DOUBLE) AS total_val, COUNT(DISTINCT product_id) AS skus,
+           CAST(COALESCE(SUM(CASE WHEN COALESCE(velocity_tag,'Normal') = 'Deadstock' THEN inventory_value ELSE 0 END), 0) AS DOUBLE) AS dead_val,
+           CAST(COALESCE(SUM(CASE WHEN COALESCE(velocity_tag,'Normal') = 'Slow' THEN inventory_value ELSE 0 END), 0) AS DOUBLE) AS slow_val,
+           CAST(COALESCE(SUM(CASE WHEN COALESCE(is_expired_loc, FALSE) THEN inventory_value ELSE 0 END), 0) AS DOUBLE) AS exp_val
     FROM fact_inventory_onhand WHERE ${invAllWhere}
   `);
   const kr = kpi.rows[0] || {};
@@ -893,7 +740,6 @@ async function refreshInventoryViews() {
   document.getElementById("invKpiSlow").textContent = fmtIDR(kr.slow_val);
   document.getElementById("invKpiExpired").textContent = fmtIDR(kr.exp_val);
 
-  // Compute Avg Monthly COGS burn rate (last 3 months with non-opening transactions) per branch
   let avgBurnMap = new Map();
   let totalAvgBurn = 0;
   if (tbl) {
@@ -902,7 +748,6 @@ async function refreshInventoryViews() {
     const burnWhere = ["NOT COALESCE(is_opening_or_revert, FALSE)"];
     if (brCond) burnWhere.push(brCond);
     if (ptCond) burnWhere.push(ptCond);
-
     const burnRes = await queryRows(`
       WITH recent_months AS (
         SELECT DISTINCT year_month FROM ${tbl}
@@ -910,12 +755,9 @@ async function refreshInventoryViews() {
         ORDER BY 1 DESC LIMIT 3
       ),
       m_cnt AS (SELECT GREATEST(COUNT(*), 1) AS n FROM recent_months)
-      SELECT
-        c.branch_short,
-        CAST(SUM(c.cogs_value) / MAX(m_cnt.n) AS DOUBLE) AS avg_monthly_cogs
+      SELECT c.branch_short, CAST(SUM(c.cogs_value) / MAX(m_cnt.n) AS DOUBLE) AS avg_monthly_cogs
       FROM ${tbl} c, m_cnt
-      WHERE c.year_month IN (SELECT year_month FROM recent_months)
-        AND ${burnWhere.join(" AND ")}
+      WHERE c.year_month IN (SELECT year_month FROM recent_months) AND ${burnWhere.join(" AND ")}
       GROUP BY c.branch_short
     `);
     for (const r of burnRes.rows) {
@@ -926,11 +768,9 @@ async function refreshInventoryViews() {
   const overallCov = totalAvgBurn > 0 ? Number(kr.total_val || 0) / totalAvgBurn : 0;
   document.getElementById("invKpiCoverage").textContent = overallCov > 0 ? `${overallCov.toFixed(1)} Bulan` : "-";
 
-  // Chart 1: Branch Inventory
   const invBr = await queryRows(`
     SELECT branch_short, CAST(SUM(inventory_value) AS DOUBLE) AS val
-    FROM fact_inventory_onhand WHERE ${invAllWhere}
-    GROUP BY branch_short ORDER BY val DESC LIMIT 30
+    FROM fact_inventory_onhand WHERE ${invAllWhere} GROUP BY branch_short ORDER BY val DESC LIMIT 30
   `);
   const invRev = [...invBr.rows].reverse();
   getChart("chartBranchInv").setOption({
@@ -941,29 +781,21 @@ async function refreshInventoryViews() {
     series: [{ type: "bar", data: invRev.map((r) => Number(r.val.toFixed(2))), itemStyle: { color: "#f59e0b", borderRadius: [0, 4, 4, 0] } }],
   });
 
-  // Chart 2: Velocity breakdown
   const velRes = await queryRows(`
     SELECT COALESCE(velocity_tag, 'Normal') AS vel, CAST(SUM(inventory_value) AS DOUBLE) AS val
-    FROM fact_inventory_onhand WHERE ${invAllWhere}
-    GROUP BY 1 ORDER BY val DESC
+    FROM fact_inventory_onhand WHERE ${invAllWhere} GROUP BY 1 ORDER BY val DESC
   `);
   getChart("chartInvVelocity").setOption({
     tooltip: { trigger: "item" },
     series: [{ type: "pie", radius: ["44%", "74%"], label: { color: palette.text, formatter: "{b}: {d}%" }, data: velRes.rows.map((r) => ({ name: r.vel, value: Number(r.val.toFixed(2)) })) }],
   });
 
-  // Health Matrix Table
   const summary = await queryRows(`
-    SELECT
-      branch_short,
-      ANY_VALUE(pt_short) AS pt_short,
-      COUNT(DISTINCT product_id) AS skus,
-      CAST(SUM(quantity) AS DOUBLE) AS qty,
-      CAST(SUM(inventory_value) AS DOUBLE) AS inv_val,
-      CAST(SUM(CASE WHEN COALESCE(velocity_tag,'Normal') = 'Deadstock' THEN inventory_value ELSE 0 END) AS DOUBLE) AS dead_val,
-      CAST(SUM(CASE WHEN COALESCE(is_expired_loc, FALSE) THEN inventory_value ELSE 0 END) AS DOUBLE) AS exp_val
-    FROM fact_inventory_onhand WHERE ${invAllWhere}
-    GROUP BY branch_short ORDER BY inv_val DESC
+    SELECT branch_short, ANY_VALUE(pt_short) AS pt_short, COUNT(DISTINCT product_id) AS skus,
+           CAST(SUM(quantity) AS DOUBLE) AS qty, CAST(SUM(inventory_value) AS DOUBLE) AS inv_val,
+           CAST(SUM(CASE WHEN COALESCE(velocity_tag,'Normal') = 'Deadstock' THEN inventory_value ELSE 0 END) AS DOUBLE) AS dead_val,
+           CAST(SUM(CASE WHEN COALESCE(is_expired_loc, FALSE) THEN inventory_value ELSE 0 END) AS DOUBLE) AS exp_val
+    FROM fact_inventory_onhand WHERE ${invAllWhere} GROUP BY branch_short ORDER BY inv_val DESC
   `);
 
   document.getElementById("invSummaryBody").innerHTML = summary.rows
@@ -990,7 +822,6 @@ async function refreshInventoryViews() {
     })
     .join("");
 
-  // Detail Table
   const offset = state.invPage * state.pageSize;
   const detail = await queryRows(`
     SELECT branch_short, pt_short, location_name, COALESCE(velocity_tag, 'Normal') AS velocity_tag,
@@ -1023,25 +854,19 @@ async function refreshInventoryViews() {
   document.getElementById("invPageInfo").textContent = `Halaman ${state.invPage + 1} (${detail.rows.length} baris)`;
 }
 
-// --- Forecast (WMA + Linear Regression) ---
 function linearForecastNext(series, horizon) {
   const n = series.length;
   if (n === 0) return Array(horizon).fill(0);
   if (n === 1) return Array(horizon).fill(series[0]);
 
-  // Linear regression slope & intercept
   let sx = 0, sy = 0, sxx = 0, sxy = 0;
   for (let i = 0; i < n; i++) {
-    sx += i;
-    sy += series[i];
-    sxx += i * i;
-    sxy += i * series[i];
+    sx += i; sy += series[i]; sxx += i * i; sxy += i * series[i];
   }
   const denom = n * sxx - sx * sx;
   const slope = denom !== 0 ? (n * sxy - sx * sy) / denom : 0;
   const intercept = (sy - slope * sx) / n;
 
-  // Weighted moving average of last up to 3 points
   const tail = series.slice(-3);
   const weights = tail.length === 3 ? [0.2, 0.3, 0.5] : tail.length === 2 ? [0.4, 0.6] : [1.0];
   const wma = tail.reduce((acc, v, idx) => acc + v * weights[idx], 0);
@@ -1049,9 +874,7 @@ function linearForecastNext(series, horizon) {
   const out = [];
   for (let h = 1; h <= horizon; h++) {
     const regVal = intercept + slope * (n - 1 + h);
-    // Blend 60% WMA anchor + 40% linear trend for stability on volatile clinic stock opname data
-    const blended = Math.max(0, 0.6 * (wma + slope * h * 0.5) + 0.4 * regVal);
-    out.push(blended);
+    out.push(Math.max(0, 0.6 * (wma + slope * h * 0.5) + 0.4 * regVal));
   }
   return out;
 }
@@ -1084,31 +907,19 @@ async function refreshForecastView() {
     : "";
 
   const histRes = await queryRows(`
-    SELECT
-      c.year_month,
-      c.cogs,
-      c.bhp,
-      c.bthp,
-      c.mainan,
-      CAST(COALESCE(${state.hasRevenue ? "r.rev" : "0"}, 0) AS DOUBLE) AS rev
+    SELECT c.year_month, c.cogs, c.bhp, c.bthp, c.mainan, CAST(COALESCE(${state.hasRevenue ? "r.rev" : "0"}, 0) AS DOUBLE) AS rev
     FROM (
-      SELECT
-        year_month,
-        CAST(SUM(cogs_value) AS DOUBLE) AS cogs,
-        CAST(SUM(CASE WHEN COALESCE(is_bhp_tag, FALSE) THEN cogs_value ELSE 0 END) AS DOUBLE) AS bhp,
-        CAST(SUM(CASE WHEN COALESCE(is_bthp_tag, FALSE) THEN cogs_value ELSE 0 END) AS DOUBLE) AS bthp,
-        CAST(SUM(CASE WHEN COALESCE(is_mainan, FALSE) THEN cogs_value ELSE 0 END) AS DOUBLE) AS mainan
-      FROM ${tbl} WHERE ${cogsWhere} AND year_month IS NOT NULL
-      GROUP BY year_month
-    ) c
-    ${revJoin}
-    ORDER BY c.year_month ASC
+      SELECT year_month, CAST(SUM(cogs_value) AS DOUBLE) AS cogs,
+             CAST(SUM(CASE WHEN COALESCE(is_bhp_tag, FALSE) THEN cogs_value ELSE 0 END) AS DOUBLE) AS bhp,
+             CAST(SUM(CASE WHEN COALESCE(is_bthp_tag, FALSE) THEN cogs_value ELSE 0 END) AS DOUBLE) AS bthp,
+             CAST(SUM(CASE WHEN COALESCE(is_mainan, FALSE) THEN cogs_value ELSE 0 END) AS DOUBLE) AS mainan
+      FROM ${tbl} WHERE ${cogsWhere} AND year_month IS NOT NULL GROUP BY year_month
+    ) c ${revJoin} ORDER BY c.year_month ASC
   `);
 
   const hist = histRes.rows;
   if (hist.length === 0) return;
 
-  // Exclude partial trailing month if its volume is < 5% of median (e.g. partial Oct/Nov migration rows)
   const sortedCogs = [...hist].map((h) => h.cogs).sort((a, b) => a - b);
   const medCogs = sortedCogs[Math.floor(sortedCogs.length / 2)] || 0;
   const cleanHist = hist.filter((h, idx) => !(idx === hist.length - 1 && medCogs > 0 && h.cogs < medCogs * 0.05));
@@ -1124,13 +935,7 @@ async function refreshForecastView() {
   const futureYms = nextMonthKeys(lastYm, horizon);
 
   const combined = baseHist.map((h) => ({
-    year_month: h.year_month,
-    type: "Aktual",
-    rev: h.rev,
-    cogs: h.cogs,
-    bhp: h.bhp,
-    bthp: h.bthp,
-    mainan: h.mainan,
+    year_month: h.year_month, type: "Aktual", rev: h.rev, cogs: h.cogs, bhp: h.bhp, bthp: h.bthp, mainan: h.mainan,
   }));
 
   let sumFcCogs = 0, sumFcRev = 0, sumFcBhp = 0, sumFcBthp = 0, sumFcMainan = 0;
@@ -1138,8 +943,7 @@ async function refreshForecastView() {
     const revMult = Math.pow(1 + revGrowthPct, i + 1);
     const cogsMult = (1 - cogsEffPct) * (revGrowthPct !== 0 ? revMult : 1);
     const row = {
-      year_month: futureYms[i],
-      type: "Forecast",
+      year_month: futureYms[i], type: "Forecast",
       rev: fcRevBase[i] * revMult,
       cogs: Math.max(0, fcCogsBase[i] * cogsMult),
       bhp: Math.max(0, fcBhpBase[i] * cogsMult),
@@ -1147,11 +951,7 @@ async function refreshForecastView() {
       mainan: Math.max(0, fcMainanBase[i] * cogsMult),
     };
     combined.push(row);
-    sumFcCogs += row.cogs;
-    sumFcRev += row.rev;
-    sumFcBhp += row.bhp;
-    sumFcBthp += row.bthp;
-    sumFcMainan += row.mainan;
+    sumFcCogs += row.cogs; sumFcRev += row.rev; sumFcBhp += row.bhp; sumFcBthp += row.bthp; sumFcMainan += row.mainan;
   }
 
   state.lastForecastRows = combined;
@@ -1183,41 +983,11 @@ async function refreshForecastView() {
       { type: "value", name: "% COGS/Rev", axisLabel: { color: palette.text, formatter: (v) => v.toFixed(1) + "%" }, splitLine: { show: false } },
     ],
     series: [
-      {
-        name: "Revenue (Aktual)",
-        type: "line",
-        data: combined.map((r) => (r.type === "Aktual" ? Number(r.rev.toFixed(2)) : null)),
-        itemStyle: { color: "#38bdf8" },
-        lineStyle: { width: 3 },
-      },
-      {
-        name: "Revenue (Forecast)",
-        type: "line",
-        data: combined.map((r, idx) => (r.type === "Forecast" || idx === baseHist.length - 1 ? Number(r.rev.toFixed(2)) : null)),
-        itemStyle: { color: "#38bdf8" },
-        lineStyle: { width: 3, type: "dashed" },
-      },
-      {
-        name: "COGS (Aktual)",
-        type: "line",
-        data: combined.map((r) => (r.type === "Aktual" ? Number(r.cogs.toFixed(2)) : null)),
-        itemStyle: { color: "#14b8a6" },
-        lineStyle: { width: 3 },
-      },
-      {
-        name: "COGS (Forecast)",
-        type: "line",
-        data: combined.map((r, idx) => (r.type === "Forecast" || idx === baseHist.length - 1 ? Number(r.cogs.toFixed(2)) : null)),
-        itemStyle: { color: "#f43f5e" },
-        lineStyle: { width: 3, type: "dashed" },
-      },
-      {
-        name: "% COGS / Revenue",
-        type: "line",
-        yAxisIndex: 1,
-        data: combined.map((r) => (r.rev > 0 ? Number(((r.cogs / r.rev) * 100).toFixed(2)) : 0)),
-        itemStyle: { color: "#f59e0b" },
-      },
+      { name: "Revenue (Aktual)", type: "line", data: combined.map((r) => (r.type === "Aktual" ? Number(r.rev.toFixed(2)) : null)), itemStyle: { color: "#38bdf8" }, lineStyle: { width: 3 } },
+      { name: "Revenue (Forecast)", type: "line", data: combined.map((r, idx) => (r.type === "Forecast" || idx === baseHist.length - 1 ? Number(r.rev.toFixed(2)) : null)), itemStyle: { color: "#38bdf8" }, lineStyle: { width: 3, type: "dashed" } },
+      { name: "COGS (Aktual)", type: "line", data: combined.map((r) => (r.type === "Aktual" ? Number(r.cogs.toFixed(2)) : null)), itemStyle: { color: "#14b8a6" }, lineStyle: { width: 3 } },
+      { name: "COGS (Forecast)", type: "line", data: combined.map((r, idx) => (r.type === "Forecast" || idx === baseHist.length - 1 ? Number(r.cogs.toFixed(2)) : null)), itemStyle: { color: "#f43f5e" }, lineStyle: { width: 3, type: "dashed" } },
+      { name: "% COGS / Revenue", type: "line", yAxisIndex: 1, data: combined.map((r) => (r.rev > 0 ? Number(((r.cogs / r.rev) * 100).toFixed(2)) : 0)), itemStyle: { color: "#f59e0b" } },
     ],
   });
 
@@ -1248,9 +1018,7 @@ function downloadCsv(filename, cols, rows) {
     return /[",\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
   };
   const lines = [cols.map(escapeCsv).join(",")];
-  for (const r of rows) {
-    lines.push(cols.map((c) => escapeCsv(r[c])).join(","));
-  }
+  for (const r of rows) lines.push(cols.map((c) => escapeCsv(r[c])).join(","));
   const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
@@ -1352,50 +1120,35 @@ async function registerParquetEntries(entries, meta = null) {
   await refreshAllViews();
 }
 
-// --- Auto-Update from GitHub Private Repo or Same-Origin ---
-async function fetchGhRaw(token, repoPath) {
-  const url = `https://api.github.com/repos/${GH_OWNER}/${GH_REPO}/contents/${repoPath}`;
-  const resp = await fetch(url, {
-    headers: {
-      Authorization: `Bearer ${token}`,
-      Accept: "application/vnd.github.raw+json",
-    },
-    cache: "no-store",
-  });
-  if (!resp.ok) {
-    throw new Error(`GitHub API ${resp.status} untuk ${repoPath}`);
-  }
-  return resp;
-}
-
-async function checkAndAutoSync(forceDownload = false) {
-  const token = localStorage.getItem(LS_PAT_KEY);
-  if (!token) {
-    // Try loading cached IndexedDB data if available
-    const cached = await idbGet("bundle");
-    if (cached?.entries?.length) {
-      setSyncNote("Memuat data tersimpan dari cache browser (masukkan GitHub PAT untuk cek update terbaru).");
-      await registerParquetEntries(cached.entries, cached.meta);
-    }
-    return;
-  }
-
+async function fetchLatestFromSameOrigin(forceRefresh = false) {
+  const bust = `?t=${Date.now()}`;
   try {
-    setSyncNote("Memeriksa data terbaru di AwaludinTaufiq/Audy...");
-    const metaResp = await fetchGhRaw(token, `${GH_DATA_PATH}/metadata.json`);
+    setSyncNote("Memeriksa pembaruan data Parquet...");
+    const metaResp = await fetch(`./data/metadata.json${bust}`, { cache: "no-store" });
+    if (!metaResp.ok) {
+      const cached = await idbGet("bundle");
+      if (cached?.entries?.length && !state.hasAccounting && !state.hasInvAdj) {
+        await registerParquetEntries(cached.entries, cached.meta);
+        setSyncNote("Data dimuat dari cache browser.");
+        return true;
+      }
+      setStatus("Data belum dipublikasikan", true);
+      setSyncNote("Data Parquet belum dipublikasikan ke endpoint ./data/. Anda dapat mencoba tampilan melalui tombol Muat Data Demo.");
+      return false;
+    }
+
     const remoteMeta = await metaResp.json();
     const cached = await idbGet("bundle");
-
-    if (!forceDownload && cached?.meta?.generated_at_utc === remoteMeta.generated_at_utc && cached?.entries?.length) {
+    if (!forceRefresh && cached?.meta?.generated_at_utc === remoteMeta.generated_at_utc && cached?.entries?.length) {
       if (!state.hasAccounting && !state.hasInvAdj) {
         await registerParquetEntries(cached.entries, cached.meta);
       }
       setSyncNote(`Data sudah paling baru (${new Date(remoteMeta.generated_at_utc).toLocaleString("id-ID")}).`);
-      return;
+      return true;
     }
 
-    setStatus("Mengunduh Parquet terbaru...");
-    setSyncNote("Ditemukan data baru! Mengunduh file Parquet dari GitHub...");
+    setStatus("Mengunduh data terbaru...");
+    setSyncNote("Data baru tersedia! Mengunduh file Parquet...");
     const targets = [
       "fact_cogs_accounting.parquet",
       "fact_cogs_inv_adj_all.parquet",
@@ -1404,75 +1157,20 @@ async function checkAndAutoSync(forceDownload = false) {
     ];
     const entries = [];
     for (const fname of targets) {
-      try {
-        const r = await fetchGhRaw(token, `${GH_DATA_PATH}/${fname}`);
-        entries.push({ name: fname, buffer: await r.arrayBuffer() });
-      } catch (e) {
-        console.warn(`Optional/missing file ${fname}:`, e);
-      }
+      const r = await fetch(`./data/${fname}${bust}`, { cache: "no-store" });
+      if (r.ok) entries.push({ name: fname, buffer: await r.arrayBuffer() });
     }
-    if (entries.length === 0) throw new Error("Belum ada file Parquet di data/parquet/ pada repo Audy.");
+    if (entries.length === 0) throw new Error("File Parquet tidak ditemukan di ./data/.");
 
     await idbSet("bundle", { meta: remoteMeta, entries });
     await registerParquetEntries(entries, remoteMeta);
-    setSyncNote(`Berhasil auto-sync data terbaru (${new Date(remoteMeta.generated_at_utc).toLocaleString("id-ID")}).`);
+    setSyncNote(`Data berhasil diperbarui (${new Date(remoteMeta.generated_at_utc).toLocaleString("id-ID")}).`);
+    return true;
   } catch (err) {
-    console.warn("Auto-sync error:", err);
-    setSyncNote(`Auto-sync: ${err.message}`);
-    const cached = await idbGet("bundle");
-    if (cached?.entries?.length && !state.hasAccounting && !state.hasInvAdj) {
-      await registerParquetEntries(cached.entries, cached.meta);
-    }
+    console.warn("Update check:", err);
+    setSyncNote(`Gagal memeriksa pembaruan: ${err.message}`);
+    return false;
   }
-}
-
-async function handleFiles(fileList) {
-  try {
-    setStatus("Membaca file Parquet/ZIP...");
-    const entries = [];
-    let meta = null;
-    for (const file of fileList) {
-      if (file.name.toLowerCase().endsWith(".zip")) {
-        const zip = await JSZip.loadAsync(await file.arrayBuffer());
-        for (const [path, entry] of Object.entries(zip.files)) {
-          if (entry.dir) continue;
-          if (path.endsWith(".parquet")) entries.push({ name: path, buffer: await entry.async("arraybuffer") });
-          else if (path.endsWith("metadata.json")) meta = JSON.parse(await entry.async("string"));
-        }
-      } else if (file.name.toLowerCase().endsWith(".parquet")) {
-        entries.push({ name: file.name, buffer: await file.arrayBuffer() });
-      }
-    }
-    if (entries.length > 0) {
-      await idbSet("bundle", { meta, entries });
-      await registerParquetEntries(entries, meta);
-    }
-  } catch (err) {
-    console.error(err);
-    setStatus("Gagal memuat file");
-    alert(err.message || String(err));
-  }
-}
-
-async function tryAutoLoadSameOrigin() {
-  try {
-    const probe = await fetch("./data/metadata.json", { method: "HEAD" });
-    if (probe.ok) {
-      const meta = await (await fetch("./data/metadata.json")).json();
-      const entries = [];
-      for (const fname of ["fact_cogs_accounting.parquet", "fact_cogs_inv_adj_all.parquet", "fact_revenue_daily.parquet", "fact_inventory_onhand.parquet"]) {
-        const r = await fetch(`./data/${fname}`);
-        if (r.ok) entries.push({ name: fname, buffer: await r.arrayBuffer() });
-      }
-      if (entries.length > 0) {
-        await registerParquetEntries(entries, meta);
-        return;
-      }
-    }
-  } catch {
-    // Expected when data/ is not on public repo
-  }
-  await checkAndAutoSync(false);
 }
 
 async function loadDemoData() {
@@ -1514,22 +1212,11 @@ async function loadDemoData() {
     SELECT
       ROW_NUMBER() OVER () AS aml_id,
       CAST(m.tx_date AS TIMESTAMP) AS tx_at_wib,
-      m.tx_date,
-      m.year,
-      m.quarter,
-      m.year_month,
-      b.branch_short,
-      b.pt_short,
+      m.tx_date, m.year, m.quarter, m.year_month,
+      b.branch_short, b.pt_short,
       b.branch_short || '/' || i.du_name AS branch_location,
-      i.du_name,
-      i.sku,
-      i.product_name,
-      i.categ_group,
-      i.item_class,
-      i.is_bhp_tag,
-      i.is_bthp_tag,
-      i.is_mainan,
-      i.uom_name,
+      i.du_name, i.sku, i.product_name, i.categ_group, i.item_class,
+      i.is_bhp_tag, i.is_bthp_tag, i.is_mainan, i.uom_name,
       'COGS_OUT' AS direction,
       CAST(i.base_qty AS DOUBLE) AS cogs_qty,
       CAST(i.unit_cost AS DOUBLE) AS unit_cost,
@@ -1573,21 +1260,12 @@ async function loadDemoData() {
     CREATE OR REPLACE TABLE fact_inventory_onhand AS
     SELECT
       ROW_NUMBER() OVER () AS quant_id,
-      branch_short,
-      pt_short,
-      branch_short || '/' || loc AS location_name,
-      ROW_NUMBER() OVER () AS product_id,
-      'DEMO-' || ROW_NUMBER() OVER () AS sku,
-      'Stok Simulasi ' || vel AS product_name,
-      'ALAT BAHAN DENTAL STANDAR' AS categ_group,
-      'BHP' AS item_class,
-      vel AS velocity_tag,
-      (loc = 'WH Expired') AS is_expired_loc,
-      'N/A' AS lot_name,
-      CAST(1250.0 AS DOUBLE) AS quantity,
-      CAST(1200.0 AS DOUBLE) AS available_quantity,
-      CAST(45000.0 AS DOUBLE) AS unit_value,
-      CAST(val AS DOUBLE) AS inventory_value
+      branch_short, pt_short, branch_short || '/' || loc AS location_name,
+      ROW_NUMBER() OVER () AS product_id, 'DEMO-' || ROW_NUMBER() OVER () AS sku,
+      'Stok Simulasi ' || vel AS product_name, 'ALAT BAHAN DENTAL STANDAR' AS categ_group,
+      'BHP' AS item_class, vel AS velocity_tag, (loc = 'WH Expired') AS is_expired_loc, 'N/A' AS lot_name,
+      CAST(1250.0 AS DOUBLE) AS quantity, CAST(1200.0 AS DOUBLE) AS available_quantity,
+      CAST(45000.0 AS DOUBLE) AS unit_value, CAST(val AS DOUBLE) AS inventory_value
     FROM (VALUES
       ('PONDOK BAMBU', 'PONDOK BAMBU', 'Stock', 'Fast', 420000000.0),
       ('PONDOK BAMBU', 'PONDOK BAMBU', 'WH Expired', 'Deadstock', 35000000.0),
@@ -1607,8 +1285,22 @@ async function loadDemoData() {
   state.hasInv = true;
   state.isDemo = true;
   setStatus("DEMO MODE (Data Simulasi)", true);
+  setSyncNote("Menampilkan data simulasi.");
   await populateFilterOptions();
   await refreshAllViews();
+}
+
+function resetAllFilters() {
+  state.ms.period.setSelected([], true);
+  state.ms.branch.setSelected([], true);
+  state.ms.pt.setSelected([], true);
+  state.ms.category.setSelected([], true);
+  document.getElementById("filterItemClass").value = "ALL";
+  document.getElementById("filterDirection").value = "ALL";
+  document.getElementById("filterExclOpening").checked = true;
+  state.cogsPage = 0;
+  state.invPage = 0;
+  refreshAllViews();
 }
 
 function wireEvents() {
@@ -1633,37 +1325,25 @@ function wireEvents() {
     refreshAllViews();
   });
 
-  const savedPat = localStorage.getItem(LS_PAT_KEY);
-  if (savedPat) document.getElementById("ghPatInput").value = savedPat;
-
-  document.getElementById("btnSavePatSync").addEventListener("click", async () => {
-    const val = document.getElementById("ghPatInput").value.trim();
-    if (!val) return alert("Masukkan GitHub Token (Personal Access Token) terlebih dahulu.");
-    localStorage.setItem(LS_PAT_KEY, val);
-    await checkAndAutoSync(true);
+  // Update Data confirmation popup
+  const modal = document.getElementById("updateModal");
+  document.getElementById("btnUpdateData").addEventListener("click", () => {
+    modal.classList.add("open");
   });
-
-  document.getElementById("btnClearPat").addEventListener("click", () => {
-    localStorage.removeItem(LS_PAT_KEY);
-    document.getElementById("ghPatInput").value = "";
-    setSyncNote("Token dihapus dari browser.");
+  document.getElementById("btnCancelUpdate").addEventListener("click", () => {
+    modal.classList.remove("open");
   });
-
-  document.getElementById("btnCheckUpdates").addEventListener("click", () => checkAndAutoSync(false));
-
-  const fileInput = document.getElementById("fileInput");
-  const dropzone = document.getElementById("dropzone");
-  document.getElementById("btnPickFiles").addEventListener("click", () => fileInput.click());
-  fileInput.addEventListener("change", (e) => handleFiles(e.target.files));
-  dropzone.addEventListener("dragover", (e) => { e.preventDefault(); dropzone.classList.add("dragover"); });
-  dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
-  dropzone.addEventListener("drop", (e) => {
-    e.preventDefault();
-    dropzone.classList.remove("dragover");
-    handleFiles(e.dataTransfer.files);
+  modal.addEventListener("click", (e) => {
+    if (e.target === modal) modal.classList.remove("open");
+  });
+  document.getElementById("btnConfirmUpdate").addEventListener("click", async () => {
+    modal.classList.remove("open");
+    await fetchLatestFromSameOrigin(true);
   });
 
   document.getElementById("btnLoadDemo").addEventListener("click", loadDemoData);
+  document.getElementById("btnResetFilters").addEventListener("click", resetAllFilters);
+
   document.getElementById("filterPeriodMode").addEventListener("change", () => {
     updatePeriodOptions();
     state.cogsPage = 0;
@@ -1674,18 +1354,21 @@ function wireEvents() {
     await populateFilterOptions();
     await refreshAllViews();
   });
-  document.getElementById("btnApplyFilters").addEventListener("click", () => {
-    state.cogsPage = 0;
-    state.invPage = 0;
-    refreshAllViews();
+  ["filterItemClass", "filterDirection", "filterExclOpening"].forEach((id) => {
+    document.getElementById(id).addEventListener("change", () => {
+      state.cogsPage = 0;
+      refreshAllViews();
+    });
   });
+
   document.getElementById("filterInvVelocity").addEventListener("change", () => {
     state.invPage = 0;
     refreshInventoryViews();
   });
-  document.getElementById("btnRunForecast").addEventListener("click", refreshForecastView);
+  ["fcHorizon", "fcRevGrowth", "fcCogsEff"].forEach((id) => {
+    document.getElementById(id).addEventListener("change", refreshForecastView);
+  });
 
-  // Main Tabs
   document.querySelectorAll(".tab-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
@@ -1696,7 +1379,6 @@ function wireEvents() {
     });
   });
 
-  // Sub-tabs (3 Bagian Analisa Detail COGS)
   document.querySelectorAll(".subtab-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       document.querySelectorAll(".subtab-btn").forEach((b) => b.classList.remove("active"));
@@ -1719,7 +1401,6 @@ function wireEvents() {
   document.getElementById("invPrevPage").addEventListener("click", () => { if (state.invPage > 0) { state.invPage--; refreshInventoryViews(); } });
   document.getElementById("invNextPage").addEventListener("click", () => { state.invPage++; refreshInventoryViews(); });
 
-  // CSV Exports
   document.getElementById("btnExportSummaryCsv").addEventListener("click", () => {
     const rows = [...document.querySelectorAll("#cogsSummaryBody tr")].map((tr) => {
       const tds = [...tr.querySelectorAll("td")].map((td) => td.textContent);
@@ -1783,7 +1464,7 @@ function wireEvents() {
   });
 
   document.getElementById("btnRunSql").addEventListener("click", async () => {
-    if (!state.conn) return alert("Muat file Parquet atau Data Demo terlebih dahulu.");
+    if (!state.conn) return alert("Muat data atau Data Demo terlebih dahulu.");
     const sql = document.getElementById("sqlInput").value.trim();
     if (!sql) return;
     try {
@@ -1809,10 +1490,8 @@ function wireEvents() {
 }
 
 wireEvents();
-tryAutoLoadSameOrigin();
-// Poll every 5 minutes for newly extracted Parquet data when GitHub token is saved
+fetchLatestFromSameOrigin(false);
+// Automatically check for newly extracted Parquet data every 5 minutes
 setInterval(() => {
-  if (localStorage.getItem(LS_PAT_KEY) && !state.isDemo) {
-    checkAndAutoSync(false);
-  }
+  if (!state.isDemo) fetchLatestFromSameOrigin(false);
 }, 5 * 60 * 1000);
