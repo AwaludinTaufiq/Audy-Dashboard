@@ -194,11 +194,11 @@ async function populateFilterOptions() {
   const catSet = new Set();
   const tbl = activeCogsTable();
 
-  // Sync source selector availability
+  // Sync source selector availability only if current choice is unavailable
   const srcSel = document.getElementById("filterSource");
-  if (!state.hasAccounting && state.hasInvAdj) {
+  if (srcSel.value === "accounting" && !state.hasAccounting && state.hasInvAdj) {
     srcSel.value = "inv_adj";
-  } else if (state.hasAccounting) {
+  } else if (srcSel.value === "inv_adj" && !state.hasInvAdj && state.hasAccounting) {
     srcSel.value = "accounting";
   }
 
@@ -276,9 +276,9 @@ async function refreshAllViews() {
     const { rows } = await queryRows(`
       SELECT
         COUNT(*) AS cnt,
-        COALESCE(SUM(cogs_value), 0) AS net_cogs,
-        COALESCE(SUM(CASE WHEN direction = 'COGS_OUT' THEN cogs_value ELSE 0 END), 0) AS gross_out,
-        COALESCE(SUM(CASE WHEN direction = 'STOCK_IN' THEN -cogs_value ELSE 0 END), 0) AS stock_in
+        CAST(COALESCE(SUM(cogs_value), 0) AS DOUBLE) AS net_cogs,
+        CAST(COALESCE(SUM(CASE WHEN direction = 'COGS_OUT' THEN cogs_value ELSE 0 END), 0) AS DOUBLE) AS gross_out,
+        CAST(COALESCE(SUM(CASE WHEN direction = 'STOCK_IN' THEN -cogs_value ELSE 0 END), 0) AS DOUBLE) AS stock_in
       FROM ${tbl}
       WHERE ${cogsWhere}
     `);
@@ -294,8 +294,8 @@ async function refreshAllViews() {
     const { rows } = await queryRows(`
       SELECT
         COUNT(*) AS cnt,
-        COALESCE(SUM(quantity), 0) AS qty,
-        COALESCE(SUM(inventory_value), 0) AS val
+        CAST(COALESCE(SUM(quantity), 0) AS DOUBLE) AS qty,
+        CAST(COALESCE(SUM(inventory_value), 0) AS DOUBLE) AS val
       FROM fact_inventory_onhand
       WHERE ${invWhere}
     `);
@@ -317,9 +317,9 @@ async function refreshAllViews() {
     const { rows } = await queryRows(`
       SELECT
         ${groupCol} AS period_key,
-        SUM(CASE WHEN direction = 'COGS_OUT' THEN cogs_value ELSE 0 END) AS gross_out,
-        SUM(CASE WHEN direction = 'STOCK_IN' THEN -cogs_value ELSE 0 END) AS stock_in,
-        SUM(cogs_value) AS net_cogs
+        CAST(SUM(CASE WHEN direction = 'COGS_OUT' THEN cogs_value ELSE 0 END) AS DOUBLE) AS gross_out,
+        CAST(SUM(CASE WHEN direction = 'STOCK_IN' THEN -cogs_value ELSE 0 END) AS DOUBLE) AS stock_in,
+        CAST(SUM(cogs_value) AS DOUBLE) AS net_cogs
       FROM ${tbl}
       WHERE ${cogsWhere}
       GROUP BY 1
@@ -344,7 +344,7 @@ async function refreshAllViews() {
 
     // Branch COGS Ranking (top 30 branches so 70+ branches stay readable)
     const br = await queryRows(`
-      SELECT branch_short, SUM(cogs_value) AS net_cogs
+      SELECT branch_short, CAST(SUM(cogs_value) AS DOUBLE) AS net_cogs
       FROM ${tbl}
       WHERE ${cogsWhere}
       GROUP BY branch_short
@@ -365,7 +365,7 @@ async function refreshAllViews() {
     });
 
     const cats = await queryRows(`
-      SELECT categ_group, SUM(cogs_value) AS net_cogs
+      SELECT categ_group, CAST(SUM(cogs_value) AS DOUBLE) AS net_cogs
       FROM ${tbl}
       WHERE ${cogsWhere}
       GROUP BY categ_group
@@ -386,7 +386,7 @@ async function refreshAllViews() {
     });
 
     const topP = await queryRows(`
-      SELECT COALESCE(NULLIF(sku,''), 'NO-SKU') || ' — ' || LEFT(COALESCE(product_name,''), 38) AS label, SUM(cogs_value) AS net_cogs
+      SELECT COALESCE(NULLIF(sku,''), 'NO-SKU') || ' — ' || LEFT(COALESCE(product_name,''), 38) AS label, CAST(SUM(cogs_value) AS DOUBLE) AS net_cogs
       FROM ${tbl}
       WHERE ${cogsWhere}
       GROUP BY 1
@@ -409,7 +409,7 @@ async function refreshAllViews() {
 
   if (state.hasInv) {
     const invBr = await queryRows(`
-      SELECT branch_short, SUM(inventory_value) AS val
+      SELECT branch_short, CAST(SUM(inventory_value) AS DOUBLE) AS val
       FROM fact_inventory_onhand
       WHERE ${invWhere}
       GROUP BY branch_short
@@ -491,7 +491,7 @@ async function refreshInventoryTables() {
   const cogsWhere = buildCogsWhere(f);
 
   const cogsJoin = tbl
-    ? `LEFT JOIN (SELECT branch_short, SUM(cogs_value) AS net_cogs FROM ${tbl} WHERE ${cogsWhere} GROUP BY 1) c ON i.branch_short = c.branch_short`
+    ? `LEFT JOIN (SELECT branch_short, CAST(SUM(cogs_value) AS DOUBLE) AS net_cogs FROM ${tbl} WHERE ${cogsWhere} GROUP BY 1) c ON i.branch_short = c.branch_short`
     : "";
 
   const summary = await queryRows(`
@@ -502,15 +502,15 @@ async function refreshInventoryTables() {
       i.qty,
       i.avail_qty,
       i.inv_val,
-      COALESCE(${tbl ? "c.net_cogs" : "0"}, 0) AS net_cogs
+      CAST(COALESCE(${tbl ? "c.net_cogs" : "0"}, 0) AS DOUBLE) AS net_cogs
     FROM (
       SELECT
         branch_short,
         ANY_VALUE(pt_short) AS pt_short,
         COUNT(DISTINCT product_id) AS skus,
-        SUM(quantity) AS qty,
-        SUM(available_quantity) AS avail_qty,
-        SUM(inventory_value) AS inv_val
+        CAST(SUM(quantity) AS DOUBLE) AS qty,
+        CAST(SUM(available_quantity) AS DOUBLE) AS avail_qty,
+        CAST(SUM(inventory_value) AS DOUBLE) AS inv_val
       FROM fact_inventory_onhand
       WHERE ${invWhere}
       GROUP BY branch_short
@@ -760,9 +760,9 @@ async function loadDemoData() {
       i.categ_group,
       i.uom_name,
       'COGS_OUT' AS direction,
-      i.base_qty AS cogs_qty,
-      i.unit_cost,
-      i.base_qty * i.unit_cost * 35 AS cogs_value,
+      CAST(i.base_qty AS DOUBLE) AS cogs_qty,
+      CAST(i.unit_cost AS DOUBLE) AS unit_cost,
+      CAST(i.base_qty * i.unit_cost * 35 AS DOUBLE) AS cogs_value,
       FALSE AS is_opening_or_revert,
       'DEMO 5102.02 ' || m.year_month AS reference
     FROM branches b
@@ -787,10 +787,10 @@ async function loadDemoData() {
       'Stok Simulasi ' || branch_short AS product_name,
       'BAHAN HABIS PAKAI' AS categ_group,
       'N/A' AS lot_name,
-      1250.0 AS quantity,
-      1200.0 AS available_quantity,
-      45000.0 AS unit_value,
-      val AS inventory_value
+      CAST(1250.0 AS DOUBLE) AS quantity,
+      CAST(1200.0 AS DOUBLE) AS available_quantity,
+      CAST(45000.0 AS DOUBLE) AS unit_value,
+      CAST(val AS DOUBLE) AS inventory_value
     FROM (VALUES
       ('PONDOK BAMBU', 'PONDOK BAMBU', 540000000.0),
       ('TEBET', 'PONDOK BAMBU', 320000000.0),
