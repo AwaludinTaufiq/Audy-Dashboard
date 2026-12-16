@@ -14,7 +14,7 @@
       <div class="brand-badge">AD</div>
       <div>
         <h1>Audy Dental — Dashboard COGS &amp; Inventory Cabang</h1>
-        <p>Powered by Parquet Lakehouse &amp; DuckDB-Wasm (0 Cost · 100% Client-Side)</p>
+        <p>Powered by Parquet Lakehouse &amp; DuckDB-Wasm (0 Cost · Auto-Sync 00:00 WIB)</p>
       </div>
     </div>
     <div class="header-actions">
@@ -41,17 +41,45 @@
 
     <section class="filters-bar">
       <div class="field">
+        <label for="filterSource">Sumber COGS</label>
+        <select id="filterSource">
+          <option value="accounting">COGS Bahan 5102.02 (Akuntansi Cabang)</option>
+          <option value="inv_adj">Inventory Adjustment Fisik (SML + SVL)</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="filterPeriodMode">Mode Periode</label>
+        <select id="filterPeriodMode">
+          <option value="month">Per Bulan</option>
+          <option value="quarter">Per Kuartal</option>
+          <option value="year">Per Tahun</option>
+          <option value="custom">Rentang Tanggal Custom</option>
+        </select>
+      </div>
+      <div class="field" id="periodValueWrap">
+        <label for="filterPeriodValue" id="periodValueLabel">Pilih Bulan</label>
+        <select id="filterPeriodValue">
+          <option value="ALL">Semua Bulan</option>
+        </select>
+      </div>
+      <div class="field" id="dateFromWrap" style="display:none;">
         <label for="filterDateFrom">Tanggal Mulai</label>
         <input id="filterDateFrom" type="date" />
       </div>
-      <div class="field">
+      <div class="field" id="dateToWrap" style="display:none;">
         <label for="filterDateTo">Tanggal Akhir</label>
         <input id="filterDateTo" type="date" />
       </div>
       <div class="field">
-        <label for="filterBranch">Cabang</label>
+        <label for="filterBranch">Cabang (Warehouse / Analytic)</label>
         <select id="filterBranch">
           <option value="ALL">Semua Cabang</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="filterPt">PT / Perusahaan (Opsional)</label>
+        <select id="filterPt">
+          <option value="ALL">Semua PT</option>
         </select>
       </div>
       <div class="field">
@@ -61,7 +89,7 @@
         </select>
       </div>
       <div class="field">
-        <label for="filterDirection">Arah Adjustment</label>
+        <label for="filterDirection">Arah Transaksi</label>
         <select id="filterDirection">
           <option value="ALL">Semua (Net COGS)</option>
           <option value="COGS_OUT">COGS Out (Pemakaian / Write-Off)</option>
@@ -83,7 +111,7 @@
 
     <nav class="tabs" role="tablist">
       <button class="tab-btn active" data-tab="overview" type="button">Overview Eksekutif</button>
-      <button class="tab-btn" data-tab="cogs" type="button">Analisa COGS (Inv. Adjustment)</button>
+      <button class="tab-btn" data-tab="cogs" type="button">Analisa Detail COGS</button>
       <button class="tab-btn" data-tab="inventory" type="button">Inventory On-Hand Cabang</button>
       <button class="tab-btn" data-tab="sql" type="button">DuckDB SQL Explorer</button>
     </nav>
@@ -92,32 +120,32 @@
     <section id="tab-overview" class="tab-panel active">
       <div class="kpi-grid">
         <div class="kpi-card">
-          <div class="kpi-label">Net COGS (Inventory Adjustment)</div>
-          <div id="kpiNetCogs" class="kpi-value">Rp 0</div>
+          <div id="kpiNetCogsLabel" class="kpi-label">Net COGS Cabang</div>
+          <div id="kpiNetCogs" class="kpi-value">Rp 0,00</div>
           <div id="kpiNetCogsSub" class="kpi-sub">Gross Out dikurangi Stock In</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label">Gross COGS Out (Write-Off / Usage)</div>
-          <div id="kpiGrossOut" class="kpi-value">Rp 0</div>
-          <div id="kpiGrossOutSub" class="kpi-sub">Stok keluar ke Inventory Adjustment</div>
+          <div class="kpi-label">Gross COGS Out</div>
+          <div id="kpiGrossOut" class="kpi-value">Rp 0,00</div>
+          <div id="kpiGrossOutSub" class="kpi-sub">Pemakaian / Write-off / Retur Price Diff</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Stock In (Surplus / Revert)</div>
-          <div id="kpiStockIn" class="kpi-value">Rp 0</div>
+          <div id="kpiStockIn" class="kpi-value">Rp 0,00</div>
           <div id="kpiStockInSub" class="kpi-sub">Pengurang COGS dari selisih lebih</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Nilai Inventory On-Hand</div>
-          <div id="kpiOnHandVal" class="kpi-value">Rp 0</div>
+          <div id="kpiOnHandVal" class="kpi-value">Rp 0,00</div>
           <div id="kpiOnHandSub" class="kpi-sub">Snapshot stok internal aktif</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Total Qty On-Hand</div>
           <div id="kpiOnHandQty" class="kpi-value">0</div>
-          <div id="kpiOnHandQtySub" class="kpi-sub">Unit di seluruh lokasi terpilih</div>
+          <div id="kpiOnHandQtySub" class="kpi-sub">Unit di seluruh lokasi cabang terpilih</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label">Volume Data Terquery</div>
+          <div class="kpi-label">Volume Baris Terquery</div>
           <div id="kpiRowCount" class="kpi-value">0</div>
           <div id="kpiRowCountSub" class="kpi-sub">Format Parquet (anti limit Excel)</div>
         </div>
@@ -127,7 +155,7 @@
         <div class="card col-12">
           <div class="card-header">
             <div>
-              <h3 class="card-title">Tren Bulanan COGS Inventory Adjustment</h3>
+              <h3 id="chartTrendTitle" class="card-title">Tren COGS Cabang</h3>
               <span class="card-subtitle">Gross COGS Out vs Stock In vs Net COGS (IDR)</span>
             </div>
           </div>
@@ -138,7 +166,7 @@
           <div class="card-header">
             <div>
               <h3 class="card-title">Ranking Net COGS per Cabang</h3>
-              <span class="card-subtitle">Total Net COGS pada periode &amp; filter terpilih</span>
+              <span class="card-subtitle">Total Net COGS per cabang (bukan per PT) pada periode terpilih</span>
             </div>
           </div>
           <div id="chartBranchCogs" class="chart-box tall"></div>
@@ -148,7 +176,7 @@
           <div class="card-header">
             <div>
               <h3 class="card-title">Nilai Inventory On-Hand per Cabang</h3>
-              <span class="card-subtitle">Valuasi stok internal saat ini (stock.quant)</span>
+              <span class="card-subtitle">Valuasi stok internal saat ini per cabang (stock.quant)</span>
             </div>
           </div>
           <div id="chartBranchInv" class="chart-box tall"></div>
@@ -173,7 +201,7 @@
           <div class="card-header">
             <div>
               <h3 class="card-title">Top 20 Produk dengan Net COGS Terbesar</h3>
-              <span class="card-subtitle">Berdasarkan Inventory Adjustment terpilih</span>
+              <span class="card-subtitle">Berdasarkan sumber data &amp; filter periode terpilih</span>
             </div>
           </div>
           <div id="chartTopProducts" class="chart-box tall"></div>
@@ -182,7 +210,7 @@
         <div class="card col-12">
           <div class="card-header">
             <div>
-              <h3 class="card-title">Detail Transaksi Inventory Adjustment</h3>
+              <h3 class="card-title">Detail Transaksi COGS Cabang</h3>
               <span id="cogsTableSummary" class="card-subtitle">Menampilkan 100 baris per halaman</span>
             </div>
             <button id="btnExportCogsCsv" class="btn" type="button">Export Filtered CSV</button>
@@ -191,9 +219,10 @@
             <table>
               <thead>
                 <tr>
-                  <th>Tanggal (WIB)</th>
+                  <th>Tanggal</th>
                   <th>Cabang</th>
-                  <th>Lokasi</th>
+                  <th>PT</th>
+                  <th>Lokasi / Jurnal</th>
                   <th>Arah</th>
                   <th>SKU</th>
                   <th>Produk</th>
@@ -235,6 +264,7 @@
               <thead>
                 <tr>
                   <th>Cabang</th>
+                  <th>PT</th>
                   <th class="num">SKU Aktif</th>
                   <th class="num">Qty On-Hand</th>
                   <th class="num">Available Qty</th>
@@ -260,6 +290,7 @@
               <thead>
                 <tr>
                   <th>Cabang</th>
+                  <th>PT</th>
                   <th>Lokasi Ruangan</th>
                   <th>SKU</th>
                   <th>Produk</th>
@@ -291,7 +322,7 @@
         <div class="card-header">
           <div>
             <h3 class="card-title">DuckDB SQL Explorer (Direct Parquet Query)</h3>
-            <span class="card-subtitle">Tabel tersedia: <code>fact_cogs_inv_adj</code>, <code>fact_inventory_onhand</code></span>
+            <span class="card-subtitle">Tabel tersedia: <code>fact_cogs_accounting</code>, <code>fact_cogs_inv_adj</code>, <code>fact_inventory_onhand</code></span>
           </div>
           <div class="header-actions">
             <button id="btnRunSql" class="btn btn-primary" type="button">Jalankan SQL</button>
@@ -299,11 +330,12 @@
           </div>
         </div>
         <div class="preset-row">
-          <button class="btn sql-preset" data-sql="SELECT year_month, branch_short, COUNT(*) AS tx, ROUND(SUM(cogs_value), 0) AS net_cogs_idr FROM fact_cogs_inv_adj WHERE NOT is_opening_or_revert GROUP BY 1, 2 ORDER BY 1 DESC, 4 DESC LIMIT 50;">COGS Cabang Bulanan</button>
-          <button class="btn sql-preset" data-sql="SELECT branch_short, branch_location, COUNT(*) AS tx, ROUND(SUM(cogs_value), 0) AS net_cogs_idr FROM fact_cogs_inv_adj WHERE NOT is_opening_or_revert GROUP BY 1, 2 ORDER BY 4 DESC LIMIT 50;">COGS per Ruangan Cabang</button>
-          <button class="btn sql-preset" data-sql="SELECT branch_short, location_name, COUNT(DISTINCT product_id) AS skus, ROUND(SUM(quantity), 2) AS qty, ROUND(SUM(inventory_value), 0) AS value_idr FROM fact_inventory_onhand GROUP BY 1, 2 ORDER BY 5 DESC LIMIT 50;">Stok per Ruangan</button>
+          <button class="btn sql-preset" data-sql="SELECT year_month, branch_short AS cabang, pt_short AS pt, COUNT(*) AS tx, ROUND(SUM(cogs_value), 2) AS net_cogs_idr FROM fact_cogs_accounting GROUP BY 1, 2, 3 ORDER BY 1 DESC, 5 DESC LIMIT 50;">COGS 5102.02 Cabang Bulanan</button>
+          <button class="btn sql-preset" data-sql="SELECT quarter, branch_short AS cabang, COUNT(*) AS tx, ROUND(SUM(cogs_value), 2) AS net_cogs_idr FROM fact_cogs_accounting GROUP BY 1, 2 ORDER BY 1 DESC, 4 DESC LIMIT 50;">COGS 5102.02 Per Kuartal</button>
+          <button class="btn sql-preset" data-sql="SELECT year, branch_short AS cabang, COUNT(*) AS tx, ROUND(SUM(cogs_value), 2) AS net_cogs_idr FROM fact_cogs_accounting GROUP BY 1, 2 ORDER BY 1 DESC, 4 DESC LIMIT 50;">COGS 5102.02 Per Tahun</button>
+          <button class="btn sql-preset" data-sql="SELECT branch_short AS cabang, location_name, COUNT(DISTINCT product_id) AS skus, ROUND(SUM(quantity), 2) AS qty, ROUND(SUM(inventory_value), 2) AS value_idr FROM fact_inventory_onhand GROUP BY 1, 2 ORDER BY 5 DESC LIMIT 50;">Stok per Ruangan Cabang</button>
         </div>
-        <textarea id="sqlInput" class="sql-editor">SELECT branch_short, COUNT(*) AS tx_count, ROUND(SUM(cogs_value), 0) AS net_cogs_idr FROM fact_cogs_inv_adj WHERE NOT is_opening_or_revert GROUP BY 1 ORDER BY 3 DESC;</textarea>
+        <textarea id="sqlInput" class="sql-editor">SELECT year_month, branch_short AS cabang, COUNT(*) AS tx_count, ROUND(SUM(cogs_value), 2) AS net_cogs_idr FROM fact_cogs_accounting WHERE branch_short = 'PONDOK BAMBU' GROUP BY 1, 2 ORDER BY 1 DESC;</textarea>
         <p id="sqlStatus" class="status-toast"></p>
         <div class="table-wrap">
           <table>

@@ -3,7 +3,8 @@ import * as duckdb from "https://cdn.jsdelivr.net/npm/@duckdb/duckdb-wasm@1.29.0
 const state = {
   db: null,
   conn: null,
-  hasCogs: false,
+  hasAccounting: false,
+  hasInvAdj: false,
   hasInv: false,
   isDemo: false,
   cogsPage: 0,
@@ -12,13 +13,15 @@ const state = {
   charts: {},
   lastSqlRows: [],
   lastSqlCols: [],
+  periodOptions: { month: [], quarter: [], year: [] },
 };
 
 const fmtIDR = (v) =>
   new Intl.NumberFormat("id-ID", {
     style: "currency",
     currency: "IDR",
-    maximumFractionDigits: 0,
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
   }).format(Number(v || 0));
 
 const fmtNum = (v) =>
@@ -39,6 +42,14 @@ function setStatus(text, isDemo = false) {
   const pill = document.getElementById("dataStatusPill");
   pill.textContent = text;
   pill.className = isDemo ? "pill demo" : "pill";
+}
+
+function activeCogsTable() {
+  const src = document.getElementById("filterSource").value;
+  if (src === "accounting" && state.hasAccounting) return "fact_cogs_accounting";
+  if (state.hasInvAdj) return "fact_cogs_inv_adj";
+  if (state.hasAccounting) return "fact_cogs_accounting";
+  return null;
 }
 
 async function initDuckDB() {
@@ -76,9 +87,13 @@ async function queryRows(sql) {
 
 function getFilters() {
   return {
+    source: document.getElementById("filterSource").value,
+    periodMode: document.getElementById("filterPeriodMode").value,
+    periodValue: document.getElementById("filterPeriodValue").value,
     dateFrom: document.getElementById("filterDateFrom").value,
     dateTo: document.getElementById("filterDateTo").value,
     branch: document.getElementById("filterBranch").value,
+    pt: document.getElementById("filterPt").value,
     category: document.getElementById("filterCategory").value,
     direction: document.getElementById("filterDirection").value,
     search: document.getElementById("filterSearch").value.trim(),
@@ -88,9 +103,16 @@ function getFilters() {
 
 function buildCogsWhere(f) {
   const parts = ["1=1"];
-  if (f.dateFrom) parts.push(`tx_date >= DATE ${sqlQuote(f.dateFrom)}`);
-  if (f.dateTo) parts.push(`tx_date <= DATE ${sqlQuote(f.dateTo)}`);
+  if (f.periodMode === "custom") {
+    if (f.dateFrom) parts.push(`tx_date >= DATE ${sqlQuote(f.dateFrom)}`);
+    if (f.dateTo) parts.push(`tx_date <= DATE ${sqlQuote(f.dateTo)}`);
+  } else if (f.periodValue !== "ALL") {
+    if (f.periodMode === "month") parts.push(`year_month = ${sqlQuote(f.periodValue)}`);
+    if (f.periodMode === "quarter") parts.push(`quarter = ${sqlQuote(f.periodValue)}`);
+    if (f.periodMode === "year") parts.push(`year = ${sqlQuote(f.periodValue)}`);
+  }
   if (f.branch !== "ALL") parts.push(`branch_short = ${sqlQuote(f.branch)}`);
+  if (f.pt !== "ALL") parts.push(`pt_short = ${sqlQuote(f.pt)}`);
   if (f.category !== "ALL") parts.push(`categ_group = ${sqlQuote(f.category)}`);
   if (f.direction !== "ALL") parts.push(`direction = ${sqlQuote(f.direction)}`);
   if (f.exclOpening) parts.push(`NOT COALESCE(is_opening_or_revert, FALSE)`);
@@ -106,6 +128,7 @@ function buildCogsWhere(f) {
 function buildInvWhere(f) {
   const parts = ["1=1"];
   if (f.branch !== "ALL") parts.push(`branch_short = ${sqlQuote(f.branch)}`);
+  if (f.pt !== "ALL") parts.push(`pt_short = ${sqlQuote(f.pt)}`);
   if (f.category !== "ALL") parts.push(`categ_group = ${sqlQuote(f.category)}`);
   if (f.search) {
     const pat = sqlQuote(`%${f.search.toLowerCase()}%`);
@@ -131,24 +154,73 @@ function chartColors() {
   };
 }
 
+function updatePeriodValueOptions() {
+  const mode = document.getElementById("filterPeriodMode").value;
+  const periodWrap = document.getElementById("periodValueWrap");
+  const fromWrap = document.getElementById("dateFromWrap");
+  const toWrap = document.getElementById("dateToWrap");
+  const label = document.getElementById("periodValueLabel");
+  const sel = document.getElementById("filterPeriodValue");
+
+  if (mode === "custom") {
+    periodWrap.style.display = "none";
+    fromWrap.style.display = "block";
+    toWrap.style.display = "block";
+    return;
+  }
+
+  periodWrap.style.display = "block";
+  fromWrap.style.display = "none";
+  toWrap.style.display = "none";
+
+  const labels = {
+    month: ["Pilih Bulan", "Semua Bulan"],
+    quarter: ["Pilih Kuartal", "Semua Kuartal"],
+    year: ["Pilih Tahun", "Semua Tahun"],
+  };
+  const [lbl, allLbl] = labels[mode];
+  label.textContent = lbl;
+
+  const opts = state.periodOptions[mode] || [];
+  sel.innerHTML = `<option value="ALL">${allLbl} (${opts.length})</option>`;
+  opts.forEach((v) => {
+    sel.insertAdjacentHTML("beforeend", `<option value="${escHtml(v)}">${escHtml(v)}</option>`);
+  });
+}
+
 async function populateFilterOptions() {
   const branchSet = new Set();
+  const ptSet = new Set();
   const catSet = new Set();
+  const tbl = activeCogsTable();
 
-  if (state.hasCogs) {
-    const { rows } = await queryRows(
-      `SELECT DISTINCT branch_short FROM fact_cogs_inv_adj WHERE branch_short IS NOT NULL ORDER BY 1`
-    );
-    rows.forEach((r) => branchSet.add(r.branch_short));
+  // Sync source selector availability
+  const srcSel = document.getElementById("filterSource");
+  if (!state.hasAccounting && state.hasInvAdj) {
+    srcSel.value = "inv_adj";
+  } else if (state.hasAccounting) {
+    srcSel.value = "accounting";
+  }
 
-    const cats = await queryRows(
-      `SELECT DISTINCT categ_group FROM fact_cogs_inv_adj WHERE categ_group IS NOT NULL ORDER BY 1`
-    );
+  if (tbl) {
+    const branches = await queryRows(`SELECT DISTINCT branch_short FROM ${tbl} WHERE branch_short IS NOT NULL ORDER BY 1`);
+    branches.rows.forEach((r) => branchSet.add(r.branch_short));
+
+    const pts = await queryRows(`SELECT DISTINCT pt_short FROM ${tbl} WHERE pt_short IS NOT NULL ORDER BY 1`);
+    pts.rows.forEach((r) => ptSet.add(r.pt_short));
+
+    const cats = await queryRows(`SELECT DISTINCT categ_group FROM ${tbl} WHERE categ_group IS NOT NULL ORDER BY 1`);
     cats.rows.forEach((r) => catSet.add(r.categ_group));
 
-    const dates = await queryRows(
-      `SELECT MIN(tx_date)::VARCHAR AS dmin, MAX(tx_date)::VARCHAR AS dmax FROM fact_cogs_inv_adj`
-    );
+    const months = await queryRows(`SELECT DISTINCT year_month FROM ${tbl} WHERE year_month IS NOT NULL ORDER BY 1 DESC`);
+    const quarters = await queryRows(`SELECT DISTINCT quarter FROM ${tbl} WHERE quarter IS NOT NULL ORDER BY 1 DESC`);
+    const years = await queryRows(`SELECT DISTINCT year FROM ${tbl} WHERE year IS NOT NULL ORDER BY 1 DESC`);
+
+    state.periodOptions.month = months.rows.map((r) => r.year_month);
+    state.periodOptions.quarter = quarters.rows.map((r) => r.quarter);
+    state.periodOptions.year = years.rows.map((r) => r.year);
+
+    const dates = await queryRows(`SELECT MIN(tx_date)::VARCHAR AS dmin, MAX(tx_date)::VARCHAR AS dmax FROM ${tbl}`);
     if (dates.rows[0]?.dmin) {
       document.getElementById("filterDateFrom").value = dates.rows[0].dmin.slice(0, 10);
       document.getElementById("filterDateTo").value = dates.rows[0].dmax.slice(0, 10);
@@ -156,13 +228,11 @@ async function populateFilterOptions() {
   }
 
   if (state.hasInv) {
-    const { rows } = await queryRows(
-      `SELECT DISTINCT branch_short FROM fact_inventory_onhand WHERE branch_short IS NOT NULL ORDER BY 1`
-    );
-    rows.forEach((r) => branchSet.add(r.branch_short));
-    const cats = await queryRows(
-      `SELECT DISTINCT categ_group FROM fact_inventory_onhand WHERE categ_group IS NOT NULL ORDER BY 1`
-    );
+    const branches = await queryRows(`SELECT DISTINCT branch_short FROM fact_inventory_onhand WHERE branch_short IS NOT NULL ORDER BY 1`);
+    branches.rows.forEach((r) => branchSet.add(r.branch_short));
+    const pts = await queryRows(`SELECT DISTINCT pt_short FROM fact_inventory_onhand WHERE pt_short IS NOT NULL ORDER BY 1`);
+    pts.rows.forEach((r) => ptSet.add(r.pt_short));
+    const cats = await queryRows(`SELECT DISTINCT categ_group FROM fact_inventory_onhand WHERE categ_group IS NOT NULL ORDER BY 1`);
     cats.rows.forEach((r) => catSet.add(r.categ_group));
   }
 
@@ -172,30 +242,44 @@ async function populateFilterOptions() {
     selBranch.insertAdjacentHTML("beforeend", `<option value="${escHtml(b)}">${escHtml(b)}</option>`);
   });
 
+  const selPt = document.getElementById("filterPt");
+  selPt.innerHTML = `<option value="ALL">Semua PT (${ptSet.size})</option>`;
+  [...ptSet].sort().forEach((p) => {
+    selPt.insertAdjacentHTML("beforeend", `<option value="${escHtml(p)}">${escHtml(p)}</option>`);
+  });
+
   const selCat = document.getElementById("filterCategory");
   selCat.innerHTML = `<option value="ALL">Semua Kategori (${catSet.size})</option>`;
   [...catSet].sort().forEach((c) => {
     selCat.insertAdjacentHTML("beforeend", `<option value="${escHtml(c)}">${escHtml(c)}</option>`);
   });
+
+  updatePeriodValueOptions();
 }
 
 async function refreshAllViews() {
-  if (!state.hasCogs && !state.hasInv) return;
+  const tbl = activeCogsTable();
+  if (!tbl && !state.hasInv) return;
+
   const f = getFilters();
   const cogsWhere = buildCogsWhere(f);
   const invWhere = buildInvWhere(f);
   const palette = chartColors();
 
-  // KPIs
   let cogsRows = 0;
-  if (state.hasCogs) {
+  if (tbl) {
+    document.getElementById("kpiNetCogsLabel").textContent =
+      tbl === "fact_cogs_accounting"
+        ? "Net COGS Cabang (5102.02 Akuntansi)"
+        : "Net COGS Cabang (Inv. Adjustment Fisik)";
+
     const { rows } = await queryRows(`
       SELECT
         COUNT(*) AS cnt,
         COALESCE(SUM(cogs_value), 0) AS net_cogs,
         COALESCE(SUM(CASE WHEN direction = 'COGS_OUT' THEN cogs_value ELSE 0 END), 0) AS gross_out,
         COALESCE(SUM(CASE WHEN direction = 'STOCK_IN' THEN -cogs_value ELSE 0 END), 0) AS stock_in
-      FROM fact_cogs_inv_adj
+      FROM ${tbl}
       WHERE ${cogsWhere}
     `);
     const r = rows[0] || {};
@@ -223,44 +307,51 @@ async function refreshAllViews() {
 
   document.getElementById("kpiRowCount").textContent = fmtNum(cogsRows + invRows);
 
-  // Chart 1: Monthly COGS Trend
-  if (state.hasCogs) {
+  if (tbl) {
+    const groupCol =
+      f.periodMode === "quarter" ? "quarter" : f.periodMode === "year" ? "year" : "year_month";
+    const titleLabel =
+      f.periodMode === "quarter" ? "Per Kuartal" : f.periodMode === "year" ? "Per Tahun" : "Bulanan";
+    document.getElementById("chartTrendTitle").textContent = `Tren COGS Cabang (${titleLabel})`;
+
     const { rows } = await queryRows(`
       SELECT
-        year_month,
+        ${groupCol} AS period_key,
         SUM(CASE WHEN direction = 'COGS_OUT' THEN cogs_value ELSE 0 END) AS gross_out,
         SUM(CASE WHEN direction = 'STOCK_IN' THEN -cogs_value ELSE 0 END) AS stock_in,
         SUM(cogs_value) AS net_cogs
-      FROM fact_cogs_inv_adj
+      FROM ${tbl}
       WHERE ${cogsWhere}
-      GROUP BY year_month
-      ORDER BY year_month
+      GROUP BY 1
+      ORDER BY 1
     `);
     getChart("chartMonthly").setOption({
       tooltip: { trigger: "axis" },
       legend: { textStyle: { color: palette.text } },
-      grid: { left: 72, right: 24, top: 38, bottom: 35 },
-      xAxis: { type: "category", data: rows.map((r) => r.year_month), axisLabel: { color: palette.text } },
+      grid: { left: 80, right: 24, top: 38, bottom: 35 },
+      xAxis: { type: "category", data: rows.map((r) => r.period_key), axisLabel: { color: palette.text } },
       yAxis: {
         type: "value",
         axisLabel: { color: palette.text, formatter: (v) => (v / 1e6).toFixed(0) + " jt" },
         splitLine: { lineStyle: { color: palette.grid } },
       },
       series: [
-        { name: "Gross COGS Out", type: "bar", data: rows.map((r) => Math.round(r.gross_out)), itemStyle: { color: "#f43f5e" } },
-        { name: "Stock In / Revert", type: "bar", data: rows.map((r) => Math.round(r.stock_in)), itemStyle: { color: "#10b981" } },
-        { name: "Net COGS", type: "line", smooth: true, data: rows.map((r) => Math.round(r.net_cogs)), itemStyle: { color: "#14b8a6" }, lineStyle: { width: 3 } },
+        { name: "Gross COGS Out", type: "bar", data: rows.map((r) => Number(r.gross_out.toFixed(2))), itemStyle: { color: "#f43f5e" } },
+        { name: "Stock In / Revert", type: "bar", data: rows.map((r) => Number(r.stock_in.toFixed(2))), itemStyle: { color: "#10b981" } },
+        { name: "Net COGS", type: "line", smooth: true, data: rows.map((r) => Number(r.net_cogs.toFixed(2))), itemStyle: { color: "#14b8a6" }, lineStyle: { width: 3 } },
       ],
     });
 
-    // Chart 2: Branch COGS Ranking
+    // Branch COGS Ranking (top 30 branches so 70+ branches stay readable)
     const br = await queryRows(`
       SELECT branch_short, SUM(cogs_value) AS net_cogs
-      FROM fact_cogs_inv_adj
+      FROM ${tbl}
       WHERE ${cogsWhere}
       GROUP BY branch_short
-      ORDER BY net_cogs ASC
+      ORDER BY net_cogs DESC
+      LIMIT 30
     `);
+    const brRev = [...br.rows].reverse();
     getChart("chartBranchCogs").setOption({
       tooltip: { trigger: "axis" },
       grid: { left: 175, right: 32, top: 14, bottom: 28 },
@@ -269,14 +360,13 @@ async function refreshAllViews() {
         axisLabel: { color: palette.text, formatter: (v) => (v / 1e6).toFixed(0) + " jt" },
         splitLine: { lineStyle: { color: palette.grid } },
       },
-      yAxis: { type: "category", data: br.rows.map((r) => r.branch_short), axisLabel: { color: palette.text, fontSize: 11 } },
-      series: [{ type: "bar", data: br.rows.map((r) => Math.round(r.net_cogs)), itemStyle: { color: "#14b8a6", borderRadius: [0, 4, 4, 0] } }],
+      yAxis: { type: "category", data: brRev.map((r) => r.branch_short), axisLabel: { color: palette.text, fontSize: 11 } },
+      series: [{ type: "bar", data: brRev.map((r) => Number(r.net_cogs.toFixed(2))), itemStyle: { color: "#14b8a6", borderRadius: [0, 4, 4, 0] } }],
     });
 
-    // Chart 4: Category Composition
     const cats = await queryRows(`
       SELECT categ_group, SUM(cogs_value) AS net_cogs
-      FROM fact_cogs_inv_adj
+      FROM ${tbl}
       WHERE ${cogsWhere}
       GROUP BY categ_group
       HAVING SUM(cogs_value) > 0
@@ -290,15 +380,14 @@ async function refreshAllViews() {
           type: "pie",
           radius: ["45%", "74%"],
           label: { color: palette.text, formatter: "{b}: {d}%" },
-          data: cats.rows.map((r) => ({ name: r.categ_group, value: Math.round(r.net_cogs) })),
+          data: cats.rows.map((r) => ({ name: r.categ_group, value: Number(r.net_cogs.toFixed(2)) })),
         },
       ],
     });
 
-    // Top 20 Products
     const topP = await queryRows(`
-      SELECT COALESCE(NULLIF(sku,''), 'NO-SKU') || ' — ' || LEFT(product_name, 38) AS label, SUM(cogs_value) AS net_cogs
-      FROM fact_cogs_inv_adj
+      SELECT COALESCE(NULLIF(sku,''), 'NO-SKU') || ' — ' || LEFT(COALESCE(product_name,''), 38) AS label, SUM(cogs_value) AS net_cogs
+      FROM ${tbl}
       WHERE ${cogsWhere}
       GROUP BY 1
       ORDER BY net_cogs DESC
@@ -314,19 +403,20 @@ async function refreshAllViews() {
         splitLine: { lineStyle: { color: palette.grid } },
       },
       yAxis: { type: "category", data: revP.map((r) => r.label), axisLabel: { color: palette.text, fontSize: 11 } },
-      series: [{ type: "bar", data: revP.map((r) => Math.round(r.net_cogs)), itemStyle: { color: "#38bdf8", borderRadius: [0, 4, 4, 0] } }],
+      series: [{ type: "bar", data: revP.map((r) => Number(r.net_cogs.toFixed(2))), itemStyle: { color: "#38bdf8", borderRadius: [0, 4, 4, 0] } }],
     });
   }
 
-  // Chart 3: Branch Inventory On-Hand
   if (state.hasInv) {
     const invBr = await queryRows(`
       SELECT branch_short, SUM(inventory_value) AS val
       FROM fact_inventory_onhand
       WHERE ${invWhere}
       GROUP BY branch_short
-      ORDER BY val ASC
+      ORDER BY val DESC
+      LIMIT 30
     `);
+    const invRev = [...invBr.rows].reverse();
     getChart("chartBranchInv").setOption({
       tooltip: { trigger: "axis" },
       grid: { left: 175, right: 32, top: 14, bottom: 28 },
@@ -335,8 +425,8 @@ async function refreshAllViews() {
         axisLabel: { color: palette.text, formatter: (v) => (v / 1e6).toFixed(0) + " jt" },
         splitLine: { lineStyle: { color: palette.grid } },
       },
-      yAxis: { type: "category", data: invBr.rows.map((r) => r.branch_short), axisLabel: { color: palette.text, fontSize: 11 } },
-      series: [{ type: "bar", data: invBr.rows.map((r) => Math.round(r.val)), itemStyle: { color: "#f59e0b", borderRadius: [0, 4, 4, 0] } }],
+      yAxis: { type: "category", data: invRev.map((r) => r.branch_short), axisLabel: { color: palette.text, fontSize: 11 } },
+      series: [{ type: "bar", data: invRev.map((r) => Number(r.val.toFixed(2))), itemStyle: { color: "#f59e0b", borderRadius: [0, 4, 4, 0] } }],
     });
   }
 
@@ -345,13 +435,15 @@ async function refreshAllViews() {
 }
 
 async function refreshCogsTable() {
-  if (!state.hasCogs) return;
+  const tbl = activeCogsTable();
+  if (!tbl) return;
   const where = buildCogsWhere(getFilters());
   const offset = state.cogsPage * state.pageSize;
   const { rows } = await queryRows(`
     SELECT
-      STRFTIME(tx_at_wib, '%Y-%m-%d %H:%M') AS dt,
+      STRFTIME(tx_at_wib, '%Y-%m-%d') AS dt,
       branch_short,
+      pt_short,
       branch_location,
       direction,
       sku,
@@ -362,19 +454,19 @@ async function refreshCogsTable() {
       unit_cost,
       cogs_value,
       reference
-    FROM fact_cogs_inv_adj
+    FROM ${tbl}
     WHERE ${where}
-    ORDER BY tx_at_wib DESC, sml_id DESC
+    ORDER BY tx_at_wib DESC
     LIMIT ${state.pageSize} OFFSET ${offset}
   `);
 
-  const tbody = document.getElementById("cogsTableBody");
-  tbody.innerHTML = rows
+  document.getElementById("cogsTableBody").innerHTML = rows
     .map(
       (r) => `
       <tr>
         <td>${escHtml(r.dt)}</td>
-        <td>${escHtml(r.branch_short)}</td>
+        <td><strong>${escHtml(r.branch_short)}</strong></td>
+        <td>${escHtml(r.pt_short)}</td>
         <td>${escHtml(r.branch_location)}</td>
         <td><span class="badge ${r.direction === "COGS_OUT" ? "out" : "in"}">${escHtml(r.direction)}</span></td>
         <td>${escHtml(r.sku)}</td>
@@ -393,25 +485,28 @@ async function refreshCogsTable() {
 
 async function refreshInventoryTables() {
   if (!state.hasInv) return;
+  const tbl = activeCogsTable();
   const f = getFilters();
   const invWhere = buildInvWhere(f);
   const cogsWhere = buildCogsWhere(f);
 
-  const cogsJoin = state.hasCogs
-    ? `LEFT JOIN (SELECT branch_short, SUM(cogs_value) AS net_cogs FROM fact_cogs_inv_adj WHERE ${cogsWhere} GROUP BY 1) c ON i.branch_short = c.branch_short`
+  const cogsJoin = tbl
+    ? `LEFT JOIN (SELECT branch_short, SUM(cogs_value) AS net_cogs FROM ${tbl} WHERE ${cogsWhere} GROUP BY 1) c ON i.branch_short = c.branch_short`
     : "";
 
   const summary = await queryRows(`
     SELECT
       i.branch_short,
+      i.pt_short,
       i.skus,
       i.qty,
       i.avail_qty,
       i.inv_val,
-      COALESCE(${state.hasCogs ? "c.net_cogs" : "0"}, 0) AS net_cogs
+      COALESCE(${tbl ? "c.net_cogs" : "0"}, 0) AS net_cogs
     FROM (
       SELECT
         branch_short,
+        ANY_VALUE(pt_short) AS pt_short,
         COUNT(DISTINCT product_id) AS skus,
         SUM(quantity) AS qty,
         SUM(available_quantity) AS avail_qty,
@@ -430,6 +525,7 @@ async function refreshInventoryTables() {
       return `
         <tr>
           <td><strong>${escHtml(r.branch_short)}</strong></td>
+          <td>${escHtml(r.pt_short)}</td>
           <td class="num">${fmtNum(r.skus)}</td>
           <td class="num">${fmtNum(r.qty)}</td>
           <td class="num">${fmtNum(r.avail_qty)}</td>
@@ -442,7 +538,7 @@ async function refreshInventoryTables() {
 
   const offset = state.invPage * state.pageSize;
   const detail = await queryRows(`
-    SELECT branch_short, location_name, sku, product_name, categ_group, COALESCE(lot_name, '-') AS lot_name,
+    SELECT branch_short, pt_short, location_name, sku, product_name, categ_group, COALESCE(lot_name, '-') AS lot_name,
            quantity, available_quantity, unit_value, inventory_value
     FROM fact_inventory_onhand
     WHERE ${invWhere}
@@ -454,7 +550,8 @@ async function refreshInventoryTables() {
     .map(
       (r) => `
       <tr>
-        <td>${escHtml(r.branch_short)}</td>
+        <td><strong>${escHtml(r.branch_short)}</strong></td>
+        <td>${escHtml(r.pt_short)}</td>
         <td>${escHtml(r.location_name)}</td>
         <td>${escHtml(r.sku)}</td>
         <td>${escHtml(r.product_name)}</td>
@@ -487,9 +584,25 @@ function downloadCsv(filename, cols, rows) {
   URL.revokeObjectURL(a.href);
 }
 
+async function normalizeView(viewName) {
+  // Ensure backward compatibility if loading older Parquet files missing year/quarter/pt_short
+  const info = await queryRows(`DESCRIBE ${viewName}`);
+  const colSet = new Set(info.rows.map((r) => r.column_name));
+  const extras = [];
+  if (!colSet.has("year")) extras.push("STRFTIME(tx_date, '%Y') AS year");
+  if (!colSet.has("quarter")) extras.push("STRFTIME(tx_date, '%Y') || '-Q' || QUARTER(tx_date)::VARCHAR AS quarter");
+  if (!colSet.has("pt_short") && colSet.has("company_name")) extras.push("company_name AS pt_short");
+  if (extras.length > 0) {
+    await state.conn.query(
+      `CREATE OR REPLACE VIEW ${viewName} AS SELECT *, ${extras.join(", ")} FROM ${viewName}_raw;`
+    );
+  }
+}
+
 async function registerParquetEntries(entries) {
   await initDuckDB();
-  const cogsFiles = [];
+  const invAdjFiles = [];
+  const accFiles = [];
   const invFiles = [];
 
   for (const { name, buffer } of entries) {
@@ -497,39 +610,56 @@ async function registerParquetEntries(entries) {
     if (!base.endsWith(".parquet")) continue;
     await state.db.registerFileBuffer(base, new Uint8Array(buffer));
     if (base === "fact_cogs_inv_adj_all.parquet" || /^\d{4}-\d{2}\.parquet$/.test(base)) {
-      cogsFiles.push(base);
+      invAdjFiles.push(base);
+    } else if (base === "fact_cogs_accounting.parquet") {
+      accFiles.push(base);
     } else if (base === "fact_inventory_onhand.parquet") {
       invFiles.push(base);
     }
   }
 
-  // Prefer consolidated file if present, else union monthly partitions
-  const hasAll = cogsFiles.includes("fact_cogs_inv_adj_all.parquet");
-  const selectedCogs = hasAll ? ["fact_cogs_inv_adj_all.parquet"] : cogsFiles;
+  state.hasAccounting = false;
+  state.hasInvAdj = false;
+  state.hasInv = false;
 
-  if (selectedCogs.length > 0) {
-    const listSql = selectedCogs.map(sqlQuote).join(", ");
+  if (accFiles.length > 0) {
     await state.conn.query(
-      `CREATE OR REPLACE VIEW fact_cogs_inv_adj AS SELECT * FROM read_parquet([${listSql}]);`
+      `CREATE OR REPLACE VIEW fact_cogs_accounting_raw AS SELECT * FROM read_parquet(${sqlQuote(accFiles[0])});`
     );
-    state.hasCogs = true;
+    await state.conn.query(`CREATE OR REPLACE VIEW fact_cogs_accounting AS SELECT * FROM fact_cogs_accounting_raw;`);
+    await normalizeView("fact_cogs_accounting");
+    state.hasAccounting = true;
+  }
+
+  const hasAll = invAdjFiles.includes("fact_cogs_inv_adj_all.parquet");
+  const selectedInvAdj = hasAll ? ["fact_cogs_inv_adj_all.parquet"] : invAdjFiles;
+  if (selectedInvAdj.length > 0) {
+    const listSql = selectedInvAdj.map(sqlQuote).join(", ");
+    await state.conn.query(
+      `CREATE OR REPLACE VIEW fact_cogs_inv_adj_raw AS SELECT * FROM read_parquet([${listSql}]);`
+    );
+    await state.conn.query(`CREATE OR REPLACE VIEW fact_cogs_inv_adj AS SELECT * FROM fact_cogs_inv_adj_raw;`);
+    await normalizeView("fact_cogs_inv_adj");
+    state.hasInvAdj = true;
   }
 
   if (invFiles.length > 0) {
     await state.conn.query(
-      `CREATE OR REPLACE VIEW fact_inventory_onhand AS SELECT * FROM read_parquet(${sqlQuote(invFiles[0])});`
+      `CREATE OR REPLACE VIEW fact_inventory_onhand_raw AS SELECT * FROM read_parquet(${sqlQuote(invFiles[0])});`
     );
+    await state.conn.query(`CREATE OR REPLACE VIEW fact_inventory_onhand AS SELECT * FROM fact_inventory_onhand_raw;`);
     state.hasInv = true;
   }
 
-  if (!state.hasCogs && !state.hasInv) {
+  if (!state.hasAccounting && !state.hasInvAdj && !state.hasInv) {
     throw new Error(
-      "Tidak ditemukan file fact_cogs_inv_adj_all.parquet / YYYY-MM.parquet / fact_inventory_onhand.parquet."
+      "Tidak ditemukan file fact_cogs_accounting.parquet / fact_cogs_inv_adj_all.parquet / fact_inventory_onhand.parquet."
     );
   }
 
   state.isDemo = false;
-  setStatus(`Parquet Aktif (${selectedCogs.length + invFiles.length} file)`);
+  const loadedCount = accFiles.length + selectedInvAdj.length + invFiles.length;
+  setStatus(`Parquet Aktif (${loadedCount} file)`);
   await populateFilterOptions();
   await refreshAllViews();
 }
@@ -560,10 +690,14 @@ async function handleFiles(fileList) {
 
 async function tryAutoLoadSameOrigin() {
   try {
-    const probe = await fetch("./data/fact_cogs_inv_adj_all.parquet", { method: "HEAD" });
+    const probe = await fetch("./data/fact_cogs_accounting.parquet", { method: "HEAD" });
     if (!probe.ok) return;
     const entries = [];
-    for (const fname of ["fact_cogs_inv_adj_all.parquet", "fact_inventory_onhand.parquet"]) {
+    for (const fname of [
+      "fact_cogs_accounting.parquet",
+      "fact_cogs_inv_adj_all.parquet",
+      "fact_inventory_onhand.parquet",
+    ]) {
       const r = await fetch(`./data/${fname}`);
       if (r.ok) entries.push({ name: fname, buffer: await r.arrayBuffer() });
     }
@@ -580,22 +714,28 @@ async function loadDemoData() {
   setStatus("Membuat data simulasi...", true);
 
   await state.conn.query(`
-    CREATE OR REPLACE TABLE fact_cogs_inv_adj AS
+    CREATE OR REPLACE TABLE fact_cogs_accounting AS
     WITH branches AS (
       SELECT * FROM (VALUES
-        ('PONDOK BAMBU'), ('KEMANG'), ('BSD'), ('CINERE'),
-        ('KELAPA GADING'), ('BEKASI'), ('BINTARO'), ('CIPETE')
-      ) AS t(branch_short)
+        ('PONDOK BAMBU', 'PONDOK BAMBU'),
+        ('TEBET', 'PONDOK BAMBU'),
+        ('MUARA KARANG', 'PONDOK BAMBU'),
+        ('BSD', 'BSD'),
+        ('KEMANG', 'KEMANG'),
+        ('CINERE', 'CINERE'),
+        ('KELAPA GADING', 'KELAPA GADING'),
+        ('BEKASI', 'BEKASI')
+      ) AS t(branch_short, pt_short)
     ),
     months AS (
       SELECT * FROM (VALUES
-        ('2026-04', DATE '2026-04-15'),
-        ('2026-05', DATE '2026-05-15'),
-        ('2026-06', DATE '2026-06-15'),
-        ('2026-07', DATE '2026-07-15'),
-        ('2026-08', DATE '2026-08-15'),
-        ('2026-09', DATE '2026-09-15')
-      ) AS m(year_month, tx_date)
+        ('2025', '2025-Q4', '2025-12', DATE '2025-12-15'),
+        ('2026', '2026-Q1', '2026-03', DATE '2026-03-15'),
+        ('2026', '2026-Q2', '2026-06', DATE '2026-06-15'),
+        ('2026', '2026-Q3', '2026-07', DATE '2026-07-15'),
+        ('2026', '2026-Q3', '2026-08', DATE '2026-08-15'),
+        ('2026', '2026-Q3', '2026-09', DATE '2026-09-15')
+      ) AS m(year, quarter, year_month, tx_date)
     ),
     items AS (
       SELECT * FROM (VALUES
@@ -606,12 +746,15 @@ async function loadDemoData() {
       ) AS i(sku, product_name, categ_group, uom_name, unit_cost, base_qty)
     )
     SELECT
-      ROW_NUMBER() OVER () AS sml_id,
+      ROW_NUMBER() OVER () AS aml_id,
       CAST(m.tx_date AS TIMESTAMP) AS tx_at_wib,
       m.tx_date,
+      m.year,
+      m.quarter,
       m.year_month,
       b.branch_short,
-      b.branch_short || '/DU1' AS branch_location,
+      b.pt_short,
+      'AUDY/DEMO/' || m.year_month AS branch_location,
       i.sku,
       i.product_name,
       i.categ_group,
@@ -621,10 +764,15 @@ async function loadDemoData() {
       i.unit_cost,
       i.base_qty * i.unit_cost * 35 AS cogs_value,
       FALSE AS is_opening_or_revert,
-      'DEMO SO BHP ' || m.year_month AS reference
+      'DEMO 5102.02 ' || m.year_month AS reference
     FROM branches b
     CROSS JOIN months m
     CROSS JOIN items i;
+  `);
+
+  await state.conn.query(`
+    CREATE OR REPLACE TABLE fact_cogs_inv_adj AS
+    SELECT * FROM fact_cogs_accounting;
   `);
 
   await state.conn.query(`
@@ -632,6 +780,7 @@ async function loadDemoData() {
     SELECT
       ROW_NUMBER() OVER () AS quant_id,
       branch_short,
+      pt_short,
       branch_short || '/Stock' AS location_name,
       ROW_NUMBER() OVER () AS product_id,
       'DEMO-' || ROW_NUMBER() OVER () AS sku,
@@ -643,18 +792,19 @@ async function loadDemoData() {
       45000.0 AS unit_value,
       val AS inventory_value
     FROM (VALUES
-      ('PONDOK BAMBU', 540000000.0),
-      ('KEMANG', 410000000.0),
-      ('BSD', 480000000.0),
-      ('CINERE', 350000000.0),
-      ('KELAPA GADING', 390000000.0),
-      ('BEKASI', 310000000.0),
-      ('BINTARO', 360000000.0),
-      ('CIPETE', 290000000.0)
-    ) AS t(branch_short, val);
+      ('PONDOK BAMBU', 'PONDOK BAMBU', 540000000.0),
+      ('TEBET', 'PONDOK BAMBU', 320000000.0),
+      ('MUARA KARANG', 'PONDOK BAMBU', 295000000.0),
+      ('BSD', 'BSD', 480000000.0),
+      ('KEMANG', 'KEMANG', 410000000.0),
+      ('CINERE', 'CINERE', 350000000.0),
+      ('KELAPA GADING', 'KELAPA GADING', 390000000.0),
+      ('BEKASI', 'BEKASI', 310000000.0)
+    ) AS t(branch_short, pt_short, val);
   `);
 
-  state.hasCogs = true;
+  state.hasAccounting = true;
+  state.hasInvAdj = true;
   state.hasInv = true;
   state.isDemo = true;
   setStatus("DEMO MODE (Data Simulasi)", true);
@@ -681,6 +831,21 @@ function wireEvents() {
   });
 
   document.getElementById("btnLoadDemo").addEventListener("click", loadDemoData);
+  document.getElementById("filterPeriodMode").addEventListener("change", () => {
+    updatePeriodValueOptions();
+    state.cogsPage = 0;
+    refreshAllViews();
+  });
+  document.getElementById("filterSource").addEventListener("change", async () => {
+    state.cogsPage = 0;
+    await populateFilterOptions();
+    await refreshAllViews();
+  });
+  document.getElementById("filterPeriodValue").addEventListener("change", () => {
+    state.cogsPage = 0;
+    refreshAllViews();
+  });
+
   document.getElementById("btnApplyFilters").addEventListener("click", () => {
     state.cogsPage = 0;
     state.invPage = 0;
@@ -727,12 +892,13 @@ function wireEvents() {
   });
 
   document.getElementById("btnExportCogsCsv").addEventListener("click", async () => {
-    if (!state.hasCogs) return;
+    const tbl = activeCogsTable();
+    if (!tbl) return;
     const where = buildCogsWhere(getFilters());
     const { cols, rows } = await queryRows(`
-      SELECT STRFTIME(tx_at_wib, '%Y-%m-%d %H:%M') AS tx_at_wib, branch_short, branch_location,
+      SELECT STRFTIME(tx_at_wib, '%Y-%m-%d') AS tx_date, year, quarter, year_month, branch_short, pt_short, branch_location,
              direction, sku, product_name, categ_group, cogs_qty, uom_name, unit_cost, cogs_value, reference
-      FROM fact_cogs_inv_adj WHERE ${where} ORDER BY tx_at_wib DESC LIMIT 100000
+      FROM ${tbl} WHERE ${where} ORDER BY tx_at_wib DESC LIMIT 100000
     `);
     downloadCsv("audy_cogs_filtered.csv", cols, rows);
   });
@@ -741,7 +907,7 @@ function wireEvents() {
     if (!state.hasInv) return;
     const where = buildInvWhere(getFilters());
     const { cols, rows } = await queryRows(`
-      SELECT branch_short, location_name, sku, product_name, categ_group, lot_name,
+      SELECT branch_short, pt_short, location_name, sku, product_name, categ_group, lot_name,
              quantity, available_quantity, unit_value, inventory_value
       FROM fact_inventory_onhand WHERE ${where} ORDER BY inventory_value DESC
     `);
