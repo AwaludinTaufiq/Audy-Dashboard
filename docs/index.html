@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Audy Dental — COGS & Inventory Branch Dashboard (Parquet + DuckDB-Wasm)</title>
+  <title>Audy Dental — COGS, Revenue & Inventory Branch Dashboard</title>
   <link rel="stylesheet" href="./styles.css" />
   <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
@@ -13,23 +13,38 @@
     <div class="brand">
       <div class="brand-badge">AD</div>
       <div>
-        <h1>Audy Dental — Dashboard COGS &amp; Inventory Cabang</h1>
-        <p>Powered by Parquet Lakehouse &amp; DuckDB-Wasm (0 Cost · Auto-Sync 00:00 WIB)</p>
+        <h1>Audy Dental — COGS, Revenue &amp; Inventory Cabang</h1>
+        <p>Parquet Lakehouse · DuckDB-Wasm (0 Cost · Auto-Sync 00:00 WIB)</p>
       </div>
     </div>
     <div class="header-actions">
       <span id="dataStatusPill" class="pill">Belum ada data</span>
-      <button id="themeToggle" class="btn" type="button">Mode Terang</button>
+      <span id="lastSyncPill" class="pill" style="display:none;"></span>
+      <button id="btnCheckUpdates" class="btn btn-sm" type="button">Cek Update Terbaru</button>
+      <button id="themeToggle" class="btn btn-sm" type="button">Mode Terang</button>
     </div>
   </header>
 
   <main class="container">
+    <!-- Auto-Sync Private Repo Bar -->
+    <section class="autosync-bar">
+      <div class="autosync-left">
+        <strong>Auto-Sync Otomatis dari Repo Private (<code>AwaludinTaufiq/Audy</code>):</strong>
+        <span id="autoSyncStatus" class="status-toast">Simpan GitHub PAT (read-only <code>contents:read</code>) di browser agar dashboard otomatis menarik data terbaru setiap kali ETL selesai.</span>
+      </div>
+      <div class="autosync-right">
+        <input id="ghPatInput" type="password" placeholder="GitHub Token (disimpan lokal di browser)" />
+        <button id="btnSavePatSync" class="btn btn-primary btn-sm" type="button">Simpan &amp; Sync</button>
+        <button id="btnClearPat" class="btn btn-sm" type="button">Hapus Token</button>
+      </div>
+    </section>
+
+    <!-- Local File Dropzone -->
     <section id="dropzone" class="dropzone">
       <div class="dropzone-info">
-        <strong>Muat File Parquet / ZIP Artifact dari GitHub Actions</strong>
+        <strong>Atau Muat Manual File Parquet / ZIP Artifact</strong>
         <span>
-          Tarik &amp; lepas <code>audy-cogs-inventory-parquet.zip</code> atau file <code>.parquet</code> ke sini.
-          Semua query SQL diproses lokal di browser Anda — data perusahaan tidak pernah diunggah ke server pihak ketiga.
+          Tarik &amp; lepas <code>audy-cogs-inventory-parquet.zip</code> atau file <code>.parquet</code>. Semua SQL diproses 100% di browser Anda.
         </span>
       </div>
       <div class="dropzone-actions">
@@ -39,6 +54,7 @@
       </div>
     </section>
 
+    <!-- Multi-Select Filters Bar -->
     <section class="filters-bar">
       <div class="field">
         <label for="filterSource">Sumber COGS</label>
@@ -50,17 +66,15 @@
       <div class="field">
         <label for="filterPeriodMode">Mode Periode</label>
         <select id="filterPeriodMode">
-          <option value="month">Per Bulan</option>
-          <option value="quarter">Per Kuartal</option>
-          <option value="year">Per Tahun</option>
+          <option value="month">Per Bulan (Multi-Pilih)</option>
+          <option value="quarter">Per Kuartal (Multi-Pilih)</option>
+          <option value="year">Per Tahun (Multi-Pilih)</option>
           <option value="custom">Rentang Tanggal Custom</option>
         </select>
       </div>
       <div class="field" id="periodValueWrap">
-        <label for="filterPeriodValue" id="periodValueLabel">Pilih Bulan</label>
-        <select id="filterPeriodValue">
-          <option value="ALL">Semua Bulan</option>
-        </select>
+        <label id="periodValueLabel">Pilih Bulan</label>
+        <div id="msPeriod" class="ms-wrap"></div>
       </div>
       <div class="field" id="dateFromWrap" style="display:none;">
         <label for="filterDateFrom">Tanggal Mulai</label>
@@ -71,21 +85,25 @@
         <input id="filterDateTo" type="date" />
       </div>
       <div class="field">
-        <label for="filterBranch">Cabang (Warehouse / Analytic)</label>
-        <select id="filterBranch">
-          <option value="ALL">Semua Cabang</option>
-        </select>
+        <label>Cabang (Multi-Pilih · Auto-set PT)</label>
+        <div id="msBranch" class="ms-wrap"></div>
       </div>
       <div class="field">
-        <label for="filterPt">PT / Perusahaan (Opsional)</label>
-        <select id="filterPt">
-          <option value="ALL">Semua PT</option>
-        </select>
+        <label>PT / Perusahaan (Multi-Pilih)</label>
+        <div id="msPt" class="ms-wrap"></div>
       </div>
       <div class="field">
-        <label for="filterCategory">Kategori Produk</label>
-        <select id="filterCategory">
-          <option value="ALL">Semua Kategori</option>
+        <label>Kategori Produk (Multi-Pilih)</label>
+        <div id="msCategory" class="ms-wrap"></div>
+      </div>
+      <div class="field">
+        <label for="filterItemClass">Kelompok Item</label>
+        <select id="filterItemClass">
+          <option value="ALL">Semua (BHP, BTHP, Mainan, Lainnya)</option>
+          <option value="BHP">BHP (Tag BHP)</option>
+          <option value="BTHP">BTHP (Tag BTHP)</option>
+          <option value="MAINAN">Mainan</option>
+          <option value="OTHER">Lainnya (Non-Tag)</option>
         </select>
       </div>
       <div class="field">
@@ -97,8 +115,8 @@
         </select>
       </div>
       <div class="field">
-        <label for="filterSearch">Cari Produk / SKU / Ref</label>
-        <input id="filterSearch" type="text" placeholder="Ketik kode, nama, atau SO..." />
+        <label for="filterSearch">Cari Produk / SKU / DU / Ref</label>
+        <input id="filterSearch" type="text" placeholder="Ketik SKU, nama, DU1..." />
       </div>
       <label class="checkbox-field">
         <input id="filterExclOpening" type="checkbox" checked />
@@ -109,10 +127,12 @@
       </div>
     </section>
 
+    <!-- Main Tabs -->
     <nav class="tabs" role="tablist">
       <button class="tab-btn active" data-tab="overview" type="button">Overview Eksekutif</button>
-      <button class="tab-btn" data-tab="cogs" type="button">Analisa Detail COGS</button>
+      <button class="tab-btn" data-tab="cogs" type="button">Analisa Detail COGS (3 Bagian)</button>
       <button class="tab-btn" data-tab="inventory" type="button">Inventory On-Hand Cabang</button>
+      <button class="tab-btn" data-tab="forecast" type="button">Forecast COGS &amp; Revenue</button>
       <button class="tab-btn" data-tab="sql" type="button">DuckDB SQL Explorer</button>
     </nav>
 
@@ -120,34 +140,44 @@
     <section id="tab-overview" class="tab-panel active">
       <div class="kpi-grid">
         <div class="kpi-card">
-          <div id="kpiNetCogsLabel" class="kpi-label">Net COGS Cabang</div>
+          <div class="kpi-label">Total Revenue (4%)</div>
+          <div id="kpiRevenue" class="kpi-value">Rp 0,00</div>
+          <div id="kpiRevenueSub" class="kpi-sub">Pendapatan posted per cabang</div>
+        </div>
+        <div class="kpi-card">
+          <div id="kpiNetCogsLabel" class="kpi-label">Total Net COGS</div>
           <div id="kpiNetCogs" class="kpi-value">Rp 0,00</div>
-          <div id="kpiNetCogsSub" class="kpi-sub">Gross Out dikurangi Stock In</div>
+          <div id="kpiNetCogsSub" class="kpi-sub">Gross Out - Stock In</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label">Gross COGS Out</div>
-          <div id="kpiGrossOut" class="kpi-value">Rp 0,00</div>
-          <div id="kpiGrossOutSub" class="kpi-sub">Pemakaian / Write-off / Retur Price Diff</div>
+          <div class="kpi-label">Total Qty COGS</div>
+          <div id="kpiTotalQty" class="kpi-value">0</div>
+          <div id="kpiTotalQtySub" class="kpi-sub">Total unit pemakaian / adjustment</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label">Stock In (Surplus / Revert)</div>
-          <div id="kpiStockIn" class="kpi-value">Rp 0,00</div>
-          <div id="kpiStockInSub" class="kpi-sub">Pengurang COGS dari selisih lebih</div>
+          <div class="kpi-label">% Total COGS terhadap Revenue</div>
+          <div id="kpiPctCogsRev" class="kpi-value">0,00%</div>
+          <div id="kpiPctCogsRevSub" class="kpi-sub">Rasio efisiensi beban bahan</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">% Total BHP terhadap Revenue</div>
+          <div id="kpiPctBhpRev" class="kpi-value">0,00%</div>
+          <div id="kpiPctBhpRevSub" class="kpi-sub">Rp 0,00 (Tag BHP)</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">% Total BTHP terhadap Revenue</div>
+          <div id="kpiPctBthpRev" class="kpi-value">0,00%</div>
+          <div id="kpiPctBthpRevSub" class="kpi-sub">Rp 0,00 (Tag BTHP)</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">% Total Mainan terhadap Revenue</div>
+          <div id="kpiPctMainanRev" class="kpi-value">0,00%</div>
+          <div id="kpiPctMainanRevSub" class="kpi-sub">Rp 0,00 (Item Mainan)</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Nilai Inventory On-Hand</div>
           <div id="kpiOnHandVal" class="kpi-value">Rp 0,00</div>
-          <div id="kpiOnHandSub" class="kpi-sub">Snapshot stok internal aktif</div>
-        </div>
-        <div class="kpi-card">
-          <div class="kpi-label">Total Qty On-Hand</div>
-          <div id="kpiOnHandQty" class="kpi-value">0</div>
-          <div id="kpiOnHandQtySub" class="kpi-sub">Unit di seluruh lokasi cabang terpilih</div>
-        </div>
-        <div class="kpi-card">
-          <div class="kpi-label">Volume Baris Terquery</div>
-          <div id="kpiRowCount" class="kpi-value">0</div>
-          <div id="kpiRowCountSub" class="kpi-sub">Format Parquet (anti limit Excel)</div>
+          <div id="kpiOnHandSub" class="kpi-sub">Qty: 0 unit</div>
         </div>
       </div>
 
@@ -155,8 +185,8 @@
         <div class="card col-12">
           <div class="card-header">
             <div>
-              <h3 id="chartTrendTitle" class="card-title">Tren COGS Cabang</h3>
-              <span class="card-subtitle">Gross COGS Out vs Stock In vs Net COGS (IDR)</span>
+              <h3 id="chartTrendTitle" class="card-title">Tren Revenue vs COGS &amp; % COGS/Revenue</h3>
+              <span class="card-subtitle">Perbandingan Revenue, Net COGS, dan rasio COGS terhadap Revenue</span>
             </div>
           </div>
           <div id="chartMonthly" class="chart-box"></div>
@@ -166,7 +196,7 @@
           <div class="card-header">
             <div>
               <h3 class="card-title">Ranking Net COGS per Cabang</h3>
-              <span class="card-subtitle">Total Net COGS per cabang (bukan per PT) pada periode terpilih</span>
+              <span class="card-subtitle">Top 30 Cabang (berdasarkan Warehouse / Analytic Cabang)</span>
             </div>
           </div>
           <div id="chartBranchCogs" class="chart-box tall"></div>
@@ -175,89 +205,260 @@
         <div class="card col-6">
           <div class="card-header">
             <div>
-              <h3 class="card-title">Nilai Inventory On-Hand per Cabang</h3>
-              <span class="card-subtitle">Valuasi stok internal saat ini per cabang (stock.quant)</span>
+              <h3 class="card-title">Rasio % COGS terhadap Revenue per Cabang</h3>
+              <span class="card-subtitle">Cabang dengan persentase beban bahan tertinggi</span>
             </div>
           </div>
-          <div id="chartBranchInv" class="chart-box tall"></div>
+          <div id="chartBranchRatio" class="chart-box tall"></div>
         </div>
 
-        <div class="card col-12">
+        <div class="card col-6">
           <div class="card-header">
             <div>
-              <h3 class="card-title">Komposisi Net COGS per Kategori Produk</h3>
-              <span class="card-subtitle">Distribusi pemakaian/penyesuaian antar kelompok item</span>
+              <h3 class="card-title">Komposisi COGS per Kategori Produk</h3>
+              <span class="card-subtitle">Distribusi antar kategori barang</span>
             </div>
           </div>
           <div id="chartCategory" class="chart-box"></div>
         </div>
+
+        <div class="card col-6">
+          <div class="card-header">
+            <div>
+              <h3 class="card-title">Komposisi BHP vs BTHP vs Mainan</h3>
+              <span class="card-subtitle">Berdasarkan tag produk &amp; item Mainan</span>
+            </div>
+          </div>
+          <div id="chartClassMix" class="chart-box"></div>
+        </div>
       </div>
     </section>
 
-    <!-- TAB 2: COGS DETAIL -->
+    <!-- TAB 2: ANALISA DETAIL COGS (3 BAGIAN) -->
     <section id="tab-cogs" class="tab-panel">
-      <div class="charts-grid">
-        <div class="card col-12">
-          <div class="card-header">
-            <div>
-              <h3 class="card-title">Top 20 Produk dengan Net COGS Terbesar</h3>
-              <span class="card-subtitle">Berdasarkan sumber data &amp; filter periode terpilih</span>
-            </div>
-          </div>
-          <div id="chartTopProducts" class="chart-box tall"></div>
-        </div>
+      <div class="subtabs">
+        <button class="subtab-btn active" data-subtab="summary" type="button">1. Summary COGS</button>
+        <button class="subtab-btn" data-subtab="du" type="button">2. Rincian per DU / Ruangan</button>
+        <button class="subtab-btn" data-subtab="item" type="button">3. Rincian per Item</button>
+      </div>
 
-        <div class="card col-12">
+      <!-- Bagian 1: Summary COGS -->
+      <div id="subtab-summary" class="subtab-panel active">
+        <div class="card">
           <div class="card-header">
             <div>
-              <h3 class="card-title">Detail Transaksi COGS Cabang</h3>
-              <span id="cogsTableSummary" class="card-subtitle">Menampilkan 100 baris per halaman</span>
+              <h3 class="card-title">Summary COGS, Revenue &amp; Rasio per Cabang</h3>
+              <span class="card-subtitle">Menampilkan Revenue, COGS, Qty, % COGS/Rev, % BHP/Rev, % BTHP/Rev, dan % Mainan/Rev</span>
             </div>
-            <button id="btnExportCogsCsv" class="btn" type="button">Export Filtered CSV</button>
+            <button id="btnExportSummaryCsv" class="btn btn-sm" type="button">Export Summary CSV</button>
           </div>
           <div class="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <th>Tanggal</th>
                   <th>Cabang</th>
                   <th>PT</th>
-                  <th>Lokasi / Jurnal</th>
-                  <th>Arah</th>
-                  <th>SKU</th>
-                  <th>Produk</th>
-                  <th>Kategori</th>
+                  <th class="num">Revenue (IDR)</th>
+                  <th class="num">Net COGS (IDR)</th>
                   <th class="num">Qty</th>
-                  <th>UoM</th>
-                  <th class="num">Unit Cost</th>
-                  <th class="num">COGS (IDR)</th>
-                  <th>Referensi</th>
+                  <th class="num">% COGS / Rev</th>
+                  <th class="num">BHP (IDR)</th>
+                  <th class="num">% BHP / Rev</th>
+                  <th class="num">BTHP (IDR)</th>
+                  <th class="num">% BTHP / Rev</th>
+                  <th class="num">Mainan (IDR)</th>
+                  <th class="num">% Mainan / Rev</th>
                 </tr>
               </thead>
-              <tbody id="cogsTableBody"></tbody>
+              <tbody id="cogsSummaryBody"></tbody>
             </table>
           </div>
-          <div class="pager">
-            <span id="cogsPageInfo">Halaman 1</span>
-            <div>
-              <button id="cogsPrevPage" class="btn" type="button">Sebelumnya</button>
-              <button id="cogsNextPage" class="btn" type="button">Berikutnya</button>
+        </div>
+      </div>
+
+      <!-- Bagian 2: Rincian per DU -->
+      <div id="subtab-du" class="subtab-panel">
+        <div class="charts-grid">
+          <div class="card col-12">
+            <div class="card-header">
+              <div>
+                <h3 class="card-title">Distribusi COGS per DU / Ruangan</h3>
+                <span class="card-subtitle">Pemakaian bahan antar Dental Unit (DU1..DU10, RCP, Rontgen, dll)</span>
+              </div>
+              <button id="btnExportDuCsv" class="btn btn-sm" type="button">Export DU CSV</button>
+            </div>
+            <div id="chartDu" class="chart-box"></div>
+          </div>
+          <div class="card col-12">
+            <div class="card-header">
+              <h3 class="card-title">Tabel Rincian COGS per Cabang &amp; DU</h3>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Cabang</th>
+                    <th>PT</th>
+                    <th>DU / Ruangan</th>
+                    <th class="num">Transaksi</th>
+                    <th class="num">Total Qty</th>
+                    <th class="num">Total COGS (IDR)</th>
+                    <th class="num">% dari Total COGS</th>
+                    <th class="num">BHP (IDR)</th>
+                    <th class="num">BTHP (IDR)</th>
+                    <th class="num">Mainan (IDR)</th>
+                  </tr>
+                </thead>
+                <tbody id="cogsDuBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bagian 3: Rincian per Item -->
+      <div id="subtab-item" class="subtab-panel">
+        <div class="charts-grid">
+          <div class="card col-12">
+            <div class="card-header">
+              <div>
+                <h3 class="card-title">Top 20 Item dengan Net COGS Terbesar</h3>
+                <span class="card-subtitle">Berdasarkan filter periode, cabang, dan kategori aktif</span>
+              </div>
+              <button id="btnExportItemsCsv" class="btn btn-sm" type="button">Export Agregat Item CSV</button>
+            </div>
+            <div id="chartTopProducts" class="chart-box tall"></div>
+          </div>
+
+          <div class="card col-12">
+            <div class="card-header">
+              <div>
+                <h3 class="card-title">Ringkasan per Item (Top 500 Item)</h3>
+                <span class="card-subtitle">Agregasi SKU, klasifikasi BHP/BTHP/Mainan, Qty, dan Total COGS</span>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>SKU</th>
+                    <th>Produk</th>
+                    <th>Kelompok</th>
+                    <th>Kategori</th>
+                    <th>UoM</th>
+                    <th class="num">Transaksi</th>
+                    <th class="num">Total Qty</th>
+                    <th class="num">Avg Unit Cost</th>
+                    <th class="num">Total COGS (IDR)</th>
+                    <th class="num">% Kontribusi</th>
+                  </tr>
+                </thead>
+                <tbody id="cogsItemsBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card col-12">
+            <div class="card-header">
+              <div>
+                <h3 class="card-title">Detail Baris Transaksi COGS</h3>
+                <span id="cogsTableSummary" class="card-subtitle">Menampilkan 100 baris per halaman</span>
+              </div>
+              <button id="btnExportCogsCsv" class="btn btn-sm" type="button">Export Detail Transaksi CSV</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Tanggal</th>
+                    <th>Cabang</th>
+                    <th>PT</th>
+                    <th>DU / Lokasi</th>
+                    <th>Arah</th>
+                    <th>Kelompok</th>
+                    <th>SKU</th>
+                    <th>Produk</th>
+                    <th>Kategori</th>
+                    <th class="num">Qty</th>
+                    <th>UoM</th>
+                    <th class="num">Unit Cost</th>
+                    <th class="num">COGS (IDR)</th>
+                    <th>Referensi</th>
+                  </tr>
+                </thead>
+                <tbody id="cogsTableBody"></tbody>
+              </table>
+            </div>
+            <div class="pager">
+              <span id="cogsPageInfo">Halaman 1</span>
+              <div>
+                <button id="cogsPrevPage" class="btn btn-sm" type="button">Sebelumnya</button>
+                <button id="cogsNextPage" class="btn btn-sm" type="button">Berikutnya</button>
+              </div>
             </div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- TAB 3: INVENTORY ON HAND -->
+    <!-- TAB 3: INVENTORY ON HAND (ENHANCED) -->
     <section id="tab-inventory" class="tab-panel">
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <div class="kpi-label">Total Nilai Inventory On-Hand</div>
+          <div id="invKpiTotal" class="kpi-value">Rp 0,00</div>
+          <div id="invKpiTotalSub" class="kpi-sub">0 SKU aktif</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Nilai Stok Deadstock</div>
+          <div id="invKpiDead" class="kpi-value">Rp 0,00</div>
+          <div id="invKpiDeadSub" class="kpi-sub">Tag Deadstock (perlu evaluasi)</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Nilai Stok Slow-Moving</div>
+          <div id="invKpiSlow" class="kpi-value">Rp 0,00</div>
+          <div id="invKpiSlowSub" class="kpi-sub">Tag Slow</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Stok di Lokasi Expired</div>
+          <div id="invKpiExpired" class="kpi-value">Rp 0,00</div>
+          <div id="invKpiExpiredSub" class="kpi-sub">WH Expired / GIT Expired</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Estimasi Coverage Stok</div>
+          <div id="invKpiCoverage" class="kpi-value">-</div>
+          <div id="invKpiCoverageSub" class="kpi-sub">Inventory ÷ Rata-rata COGS/Bln</div>
+        </div>
+      </div>
+
       <div class="charts-grid">
+        <div class="card col-6">
+          <div class="card-header">
+            <div>
+              <h3 class="card-title">Nilai Inventory On-Hand per Cabang</h3>
+              <span class="card-subtitle">Top 30 Cabang (stock.quant internal)</span>
+            </div>
+          </div>
+          <div id="chartBranchInv" class="chart-box tall"></div>
+        </div>
+
+        <div class="card col-6">
+          <div class="card-header">
+            <div>
+              <h3 class="card-title">Kesehatan Stok per Velocity Tag &amp; Expired</h3>
+              <span class="card-subtitle">Fast vs Slow vs Deadstock vs Normal</span>
+            </div>
+          </div>
+          <div id="chartInvVelocity" class="chart-box tall"></div>
+        </div>
+
         <div class="card col-12">
           <div class="card-header">
             <div>
-              <h3 class="card-title">Ringkasan Stok &amp; Rasio COGS per Cabang</h3>
-              <span class="card-subtitle">Perbandingan nilai stok terkini dengan Net COGS pada periode terpilih</span>
+              <h3 class="card-title">Matriks Kesehatan Stok &amp; Turnover per Cabang</h3>
+              <span class="card-subtitle">Coverage (Bulan) = Nilai Stok ÷ Rata-rata COGS Bulanan (3 Bulan Terakhir)</span>
             </div>
-            <button id="btnExportInvCsv" class="btn" type="button">Export Inventory CSV</button>
+            <button id="btnExportInvSummaryCsv" class="btn btn-sm" type="button">Export Health Summary CSV</button>
           </div>
           <div class="table-wrap">
             <table>
@@ -267,10 +468,12 @@
                   <th>PT</th>
                   <th class="num">SKU Aktif</th>
                   <th class="num">Qty On-Hand</th>
-                  <th class="num">Available Qty</th>
                   <th class="num">Inventory Value (IDR)</th>
-                  <th class="num">Net COGS Periode (IDR)</th>
-                  <th class="num">COGS / Inventory (%)</th>
+                  <th class="num">Avg COGS / Bln (IDR)</th>
+                  <th class="num">Coverage (Bulan)</th>
+                  <th class="num">Deadstock (IDR)</th>
+                  <th class="num">Lokasi Expired (IDR)</th>
+                  <th>Status Stok</th>
                 </tr>
               </thead>
               <tbody id="invSummaryBody"></tbody>
@@ -284,6 +487,16 @@
               <h3 class="card-title">Detail Lokasi Stok Cabang (stock.quant)</h3>
               <span id="invDetailSummary" class="card-subtitle">100 baris per halaman</span>
             </div>
+            <div class="header-actions">
+              <select id="filterInvVelocity" style="padding:6px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg-elev);color:var(--text);font-size:12.5px;">
+                <option value="ALL">Semua Velocity</option>
+                <option value="Deadstock">Hanya Deadstock</option>
+                <option value="Slow">Hanya Slow</option>
+                <option value="Fast">Hanya Fast</option>
+                <option value="EXPIRED">Hanya Lokasi Expired</option>
+              </select>
+              <button id="btnExportInvCsv" class="btn btn-sm" type="button">Export Detail Stok CSV</button>
+            </div>
           </div>
           <div class="table-wrap">
             <table>
@@ -292,6 +505,8 @@
                   <th>Cabang</th>
                   <th>PT</th>
                   <th>Lokasi Ruangan</th>
+                  <th>Velocity</th>
+                  <th>Kelompok</th>
                   <th>SKU</th>
                   <th>Produk</th>
                   <th>Kategori</th>
@@ -308,34 +523,122 @@
           <div class="pager">
             <span id="invPageInfo">Halaman 1</span>
             <div>
-              <button id="invPrevPage" class="btn" type="button">Sebelumnya</button>
-              <button id="invNextPage" class="btn" type="button">Berikutnya</button>
+              <button id="invPrevPage" class="btn btn-sm" type="button">Sebelumnya</button>
+              <button id="invNextPage" class="btn btn-sm" type="button">Berikutnya</button>
             </div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- TAB 4: SQL EXPLORER -->
+    <!-- TAB 4: FORECAST -->
+    <section id="tab-forecast" class="tab-panel">
+      <div class="card" style="margin-bottom:14px;">
+        <div class="card-header">
+          <div>
+            <h3 class="card-title">Parameter &amp; Skenario Forecast (WMA + Tren Regresi Linear)</h3>
+            <span class="card-subtitle">Memproyeksikan COGS, Revenue, Rasio % COGS/Revenue, BHP/BTHP/Mainan, dan Ketahanan Stok berdasarkan historis filter terpilih</span>
+          </div>
+          <button id="btnExportForecastCsv" class="btn btn-sm" type="button">Export Forecast CSV</button>
+        </div>
+        <div class="forecast-controls">
+          <div class="field">
+            <label for="fcHorizon">Horizon Proyeksi</label>
+            <select id="fcHorizon">
+              <option value="3">3 Bulan ke Depan</option>
+              <option value="6" selected>6 Bulan ke Depan</option>
+              <option value="12">12 Bulan ke Depan</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="fcRevGrowth">Penyesuaian Pertumbuhan Revenue (% / bln)</label>
+            <input id="fcRevGrowth" type="number" step="0.5" value="0" />
+          </div>
+          <div class="field">
+            <label for="fcCogsEff">Penyesuaian Efisiensi COGS (%)</label>
+            <input id="fcCogsEff" type="number" step="0.5" value="0" />
+          </div>
+          <div>
+            <button id="btnRunForecast" class="btn btn-primary" type="button">Hitung Ulang Forecast</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <div class="kpi-label">Proyeksi Total COGS (Horizon)</div>
+          <div id="fcKpiCogs" class="kpi-value">Rp 0,00</div>
+          <div id="fcKpiCogsSub" class="kpi-sub">Rata-rata / bulan: Rp 0,00</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Proyeksi Total Revenue (Horizon)</div>
+          <div id="fcKpiRev" class="kpi-value">Rp 0,00</div>
+          <div id="fcKpiRevSub" class="kpi-sub">Rata-rata / bulan: Rp 0,00</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Proyeksi % COGS terhadap Revenue</div>
+          <div id="fcKpiPct" class="kpi-value">0,00%</div>
+          <div id="fcKpiPctSub" class="kpi-sub">BHP / BTHP / Mainan terproyeksi</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Estimasi Ketahanan Stok Saat Ini</div>
+          <div id="fcKpiStockMonths" class="kpi-value">-</div>
+          <div id="fcKpiStockMonthsSub" class="kpi-sub">On-Hand ÷ Proyeksi Burn-Rate COGS/Bln</div>
+        </div>
+      </div>
+
+      <div class="charts-grid">
+        <div class="card col-12">
+          <div class="card-header">
+            <h3 class="card-title">Aktual vs Forecast: Revenue, COGS &amp; % COGS/Revenue</h3>
+          </div>
+          <div id="chartForecast" class="chart-box tall"></div>
+        </div>
+
+        <div class="card col-12">
+          <div class="card-header">
+            <h3 class="card-title">Tabel Proyeksi Bulanan &amp; Estimasi Kebutuhan Bahan</h3>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Bulan</th>
+                  <th>Tipe</th>
+                  <th class="num">Revenue (IDR)</th>
+                  <th class="num">Total COGS (IDR)</th>
+                  <th class="num">% COGS / Rev</th>
+                  <th class="num">Est. BHP (IDR)</th>
+                  <th class="num">Est. BTHP (IDR)</th>
+                  <th class="num">Est. Mainan (IDR)</th>
+                </tr>
+              </thead>
+              <tbody id="forecastTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 5: SQL EXPLORER -->
     <section id="tab-sql" class="tab-panel">
       <div class="card">
         <div class="card-header">
           <div>
             <h3 class="card-title">DuckDB SQL Explorer (Direct Parquet Query)</h3>
-            <span class="card-subtitle">Tabel tersedia: <code>fact_cogs_accounting</code>, <code>fact_cogs_inv_adj</code>, <code>fact_inventory_onhand</code></span>
+            <span class="card-subtitle">Tabel tersedia: <code>fact_cogs_accounting</code>, <code>fact_cogs_inv_adj</code>, <code>fact_revenue_daily</code>, <code>fact_inventory_onhand</code></span>
           </div>
           <div class="header-actions">
             <button id="btnRunSql" class="btn btn-primary" type="button">Jalankan SQL</button>
-            <button id="btnExportSqlCsv" class="btn" type="button">Export Hasil CSV</button>
+            <button id="btnExportSqlCsv" class="btn btn-sm" type="button">Export Hasil CSV</button>
           </div>
         </div>
         <div class="preset-row">
-          <button class="btn sql-preset" data-sql="SELECT year_month, branch_short AS cabang, pt_short AS pt, COUNT(*) AS tx, ROUND(SUM(cogs_value), 2) AS net_cogs_idr FROM fact_cogs_accounting GROUP BY 1, 2, 3 ORDER BY 1 DESC, 5 DESC LIMIT 50;">COGS 5102.02 Cabang Bulanan</button>
-          <button class="btn sql-preset" data-sql="SELECT quarter, branch_short AS cabang, COUNT(*) AS tx, ROUND(SUM(cogs_value), 2) AS net_cogs_idr FROM fact_cogs_accounting GROUP BY 1, 2 ORDER BY 1 DESC, 4 DESC LIMIT 50;">COGS 5102.02 Per Kuartal</button>
-          <button class="btn sql-preset" data-sql="SELECT year, branch_short AS cabang, COUNT(*) AS tx, ROUND(SUM(cogs_value), 2) AS net_cogs_idr FROM fact_cogs_accounting GROUP BY 1, 2 ORDER BY 1 DESC, 4 DESC LIMIT 50;">COGS 5102.02 Per Tahun</button>
-          <button class="btn sql-preset" data-sql="SELECT branch_short AS cabang, location_name, COUNT(DISTINCT product_id) AS skus, ROUND(SUM(quantity), 2) AS qty, ROUND(SUM(inventory_value), 2) AS value_idr FROM fact_inventory_onhand GROUP BY 1, 2 ORDER BY 5 DESC LIMIT 50;">Stok per Ruangan Cabang</button>
+          <button class="btn btn-sm sql-preset" data-sql="SELECT c.year_month, c.branch_short AS cabang, ROUND(SUM(c.cogs_value), 2) AS cogs_idr, ROUND(MAX(r.rev), 2) AS revenue_idr, ROUND(SUM(c.cogs_value) / NULLIF(MAX(r.rev), 0) * 100, 2) AS pct_cogs_rev FROM fact_cogs_accounting c LEFT JOIN (SELECT year_month, branch_short, SUM(revenue_amount) AS rev FROM fact_revenue_daily GROUP BY 1, 2) r ON c.year_month = r.year_month AND c.branch_short = r.branch_short WHERE c.branch_short = 'PONDOK BAMBU' GROUP BY 1, 2 ORDER BY 1 DESC;">Pondok Bambu COGS vs Revenue</button>
+          <button class="btn btn-sm sql-preset" data-sql="SELECT branch_short AS cabang, du_name, COUNT(*) AS tx, ROUND(SUM(cogs_qty), 2) AS qty, ROUND(SUM(cogs_value), 2) AS cogs_idr FROM fact_cogs_accounting WHERE year_month = '2026-09' GROUP BY 1, 2 ORDER BY 5 DESC LIMIT 50;">Rincian per DU (Sept 2026)</button>
+          <button class="btn btn-sm sql-preset" data-sql="SELECT branch_short AS cabang, velocity_tag, COUNT(DISTINCT product_id) AS skus, ROUND(SUM(inventory_value), 2) AS value_idr FROM fact_inventory_onhand GROUP BY 1, 2 ORDER BY 4 DESC LIMIT 50;">Inventory Velocity per Cabang</button>
         </div>
-        <textarea id="sqlInput" class="sql-editor">SELECT year_month, branch_short AS cabang, COUNT(*) AS tx_count, ROUND(SUM(cogs_value), 2) AS net_cogs_idr FROM fact_cogs_accounting WHERE branch_short = 'PONDOK BAMBU' GROUP BY 1, 2 ORDER BY 1 DESC;</textarea>
+        <textarea id="sqlInput" class="sql-editor">SELECT year_month, branch_short AS cabang, ROUND(SUM(cogs_value), 2) AS net_cogs_idr, ROUND(SUM(CASE WHEN is_bhp_tag THEN cogs_value ELSE 0 END), 2) AS bhp_idr, ROUND(SUM(CASE WHEN is_bthp_tag THEN cogs_value ELSE 0 END), 2) AS bthp_idr, ROUND(SUM(CASE WHEN is_mainan THEN cogs_value ELSE 0 END), 2) AS mainan_idr FROM fact_cogs_accounting WHERE branch_short = 'PONDOK BAMBU' GROUP BY 1, 2 ORDER BY 1 DESC;</textarea>
         <p id="sqlStatus" class="status-toast"></p>
         <div class="table-wrap">
           <table>
